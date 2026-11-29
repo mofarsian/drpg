@@ -1,0 +1,427 @@
+/* DRPG online play, accounts and cloud profile (Supabase). Loaded after engine.js and ui.js. */
+
+/* ===================== ONLINE MULTIPLAYER =====================
+   Lockstep design: every client runs the same game with the same seeded RNG; the only things sent over the network
+   are the room setup and each player's inputs (pick / target / upgrade / chat). The backend only relays messages.
+   Paste your Supabase URL and anon key below (setup steps are shown under "Play online"). */
+/* SUPABASE_CONFIG lives in config.js (your own file, never overwritten by updates) */
+const MP={uidOf:{},ver:{},hostUid:null,vstate:'',net:'connecting',out:[],su:new Set(),afk:{},pf:{},ff:false,limit:0,pend:false,tk:null,seed:null,rejoin:false,hist:false,on:false,started:false,id:Math.random().toString(36).slice(2,10),code:'',seat:null,team:null,host:false,hostId:null,bus:null,tr:null,seats:{},nm:{},rd:{},tn:{A:'',B:''},ctl:{},q:[],ended:false,sent:'',okey:'',lastCfg:'',recorded:null};
+const ORIG={pick,clickCard,upg,render,buildSetup,buildChat,leave,showMenu};
+const sbLoad=()=>new Promise((ok,no)=>{if(window.supabase&&supabase.createClient)return ok();const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';e.onload=ok;e.onerror=()=>no(new Error('Could not load Supabase'));document.head.appendChild(e)});
+/* Supabase transport: rooms are rows. drpg_log is an append-only message log (its id gives everyone the same order),
+   drpg_seats holds the two team seats (primary key (code, role) makes claiming a seat atomic). */
+let SBC=null;const sbClient=async()=>{if(!SBC){await sbLoad();SBC=supabase.createClient(SUPABASE_CONFIG.url,SUPABASE_CONFIG.anonKey,{realtime:{params:{eventsPerSecond:20}}})}return SBC};
+function sbTransport(){let cl,hb;const init=async()=>{if(!cl)cl=await sbClient();return cl};
+ /* seat age comes from the database clock (rpc), so players with wrong local clocks cannot look offline */
+ const seatRows=async(d,c)=>{const{data,error}=await d.rpc('drpg_room_seats',{p_code:c});if(error)throw error;return data||[]};
+ const toMap=rs=>{const m={};for(const r of rs)if(r.age_s<35)m[r.role]=r.client;return m};
+ const beat=(d,c,role,id)=>{clearInterval(hb);hb=setInterval(()=>d.rpc('drpg_beat',{p_code:c,p_role:role,p_client:id}).then(()=>{},()=>{}),10000)};
+ /* uid and created_at are written by the database, not by the sender: that is what makes them safe to trust */
+ const wrap=r=>({...r.msg,_ts:Date.parse(r.created_at),_uid:r.uid});
+ return{
+  async exists(c){const d=await init(),r=await d.from('drpg_rooms').select('code').eq('code',c).limit(1);if(r.error)throw r.error;return r.data.length>0},
+  async hostUid(c){const d=await init(),r=await d.from('drpg_rooms').select('host_uid').eq('code',c).maybeSingle();return r.data?r.data.host_uid:null},
+  async claim(c,role,id){const d=await init(),r=await d.rpc('drpg_claim_seat',{p_code:c,p_role:role,p_client:id});if(r.error)throw r.error;if(r.data===true)beat(d,c,role,id);return r.data===true},
+  async release(c,role,final){if(final)clearInterval(hb);const d=await init();await d.rpc('drpg_release_seat',{p_code:c,p_role:role})},
+  async open(c,onMsg,onSeats,onStatus){const d=await init(),seen=new Set(),buf=[];let ready=false,maxId=0,first=true;onStatus=onStatus||(()=>{});
+   const push=r=>{if(seen.has(r.id))return;seen.add(r.id);if(r.id>maxId)maxId=r.id;onMsg(wrap(r))};
+   /* catch-up: anything missed while the realtime socket was down is fetched by id, in order */
+   const catchUp=async()=>{try{const h=await d.from('drpg_log').select('id,uid,created_at,msg').eq('code',c).gt('id',maxId).order('id');if(h.error)throw h.error;h.data.forEach(push);onSeats(toMap(await seatRows(d,c)));onStatus('online')}catch(e){onStatus('connecting')}};
+   const ch=d.channel('drpg-'+c+'-'+Math.random().toString(36).slice(2,6))
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'drpg_log',filter:'code=eq.'+c},p=>ready?push(p.new):buf.push(p.new))
+    .on('postgres_changes',{event:'*',schema:'public',table:'drpg_seats'},async()=>{try{onSeats(toMap(await seatRows(d,c)))}catch(e){}});
+   const iv=setInterval(()=>{if(ready)catchUp()},4000);
+   await new Promise((ok,no)=>ch.subscribe(st=>{if(st=='SUBSCRIBED'){onStatus('online');if(!first&&ready)catchUp();ok()}else if(st=='CHANNEL_ERROR'||st=='TIMED_OUT'||st=='CLOSED'){onStatus('connecting');if(first)no(new Error('Realtime connection failed'))}}));
+   first=false;
+   const h=await d.from('drpg_log').select('id,uid,created_at,msg').eq('code',c).order('id');if(h.error)throw h.error;
+   [...h.data,...buf].sort((x,y)=>x.id-y.id).forEach(push);ready=true;onSeats(toMap(await seatRows(d,c)));
+   return{send:m=>d.from('drpg_log').insert({code:c,msg:m}).then(r=>{if(r.error)throw r.error}),sync:catchUp,close(){clearInterval(iv);d.removeChannel(ch)}}}}}
+const mpTr=()=>window.MP_TRANSPORT||(SUPABASE_CONFIG.url&&SUPABASE_CONFIG.anonKey?(MP.sb=MP.sb||sbTransport()):null);
+const mpCode=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let c='';for(let i=0;i<5;i++)c+=a[Math.floor(Math.random()*a.length)];return c};
+const opp=()=>MP.team=='A'?'B':'A';
+const SEATPREF=['B0','A1','B1','A2','B2','A3','B3','A4','B4'];
+const SETUP_SQL=`-- DRPG database, complete setup for a NEW project. (Upgrading an existing one? Run upgrade-v3.sql instead.)
+
+-- rooms: one row per room, created by whoever hosts it (the owner is recorded by the database, not by the client)
+create table drpg_rooms (
+  code text primary key,
+  host_uid uuid not null,
+  created_at timestamptz default now());
+
+-- the message log of a room. uid is filled in by the database from the sender's login, so nobody can send as someone else
+create table drpg_log (
+  id bigint generated always as identity primary key,
+  code text not null,
+  msg jsonb not null check (pg_column_size(msg) < 20000),
+  uid uuid default auth.uid(),
+  created_at timestamptz default now());
+create index on drpg_log (code, id);
+
+-- seats (A0..A4, B0..B4). Only the functions below write here.
+create table drpg_seats (
+  code text,
+  role text check (role ~ '^[AB][0-4]$'),
+  client text not null,
+  uid uuid default auth.uid(),
+  updated_at timestamptz default now(),
+  primary key (code, role));
+
+-- each player's saved profile (avatar, tagline, local stats)
+create table drpg_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  username text not null,
+  data jsonb not null default '{}',
+  updated_at timestamptz default now());
+
+-- verified results: written only by the verify-match function, never by a player
+create table drpg_matches (
+  code text, seed bigint, winner text, tick int, players jsonb,
+  verified_at timestamptz default now(),
+  primary key (code, seed));
+create table drpg_stats (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  played int not null default 0, wins int not null default 0, kills int not null default 0, deaths int not null default 0,
+  assists int not null default 0, dealt int not null default 0, healed int not null default 0, taken int not null default 0,
+  mvps int not null default 0, heroes jsonb not null default '{}', updated_at timestamptz default now());
+
+alter table drpg_rooms enable row level security;
+alter table drpg_log enable row level security;
+alter table drpg_seats enable row level security;
+alter table drpg_profiles enable row level security;
+alter table drpg_matches enable row level security;
+alter table drpg_stats enable row level security;
+
+create policy "rooms read" on drpg_rooms for select to authenticated using (true);
+create policy "log read" on drpg_log for select to authenticated using (true);
+create policy "log add" on drpg_log for insert to authenticated with check (uid = auth.uid());
+create policy "seats read" on drpg_seats for select to authenticated using (true);
+create policy "own profile read" on drpg_profiles for select to authenticated using (auth.uid() = user_id);
+create policy "own profile add" on drpg_profiles for insert to authenticated with check (auth.uid() = user_id);
+create policy "own profile edit" on drpg_profiles for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "matches read" on drpg_matches for select to authenticated using (true);
+create policy "stats read" on drpg_stats for select to authenticated using (true);
+
+grant usage on schema public to authenticated;
+grant select on drpg_rooms, drpg_seats, drpg_matches, drpg_stats to authenticated;
+grant select, insert on drpg_log to authenticated;
+grant select, insert, update on drpg_profiles to authenticated;
+
+alter table drpg_seats replica identity full;
+alter publication supabase_realtime add table drpg_log, drpg_seats;
+
+-- who is sitting where, with each seat's age measured on the database clock (so wrong local clocks cannot matter)
+create function drpg_room_seats(p_code text) returns table(role text, client text, age_s double precision)
+  language sql stable as $$ select role, client, extract(epoch from now() - updated_at) from drpg_seats where code = p_code $$;
+
+-- take a seat. A0 is the host seat and creates the room; a seat whose owner has gone quiet for 35 s can be taken over.
+create function drpg_claim_seat(p_code text, p_role text, p_client text) returns boolean
+  language plpgsql security definer set search_path = public as $$
+declare cur drpg_seats;
+begin
+  if auth.uid() is null or p_role !~ '^[AB][0-4]$' or p_code !~ '^[A-Z2-9]{5}$' then return false; end if;
+  if p_role = 'A0' then
+    insert into drpg_rooms(code, host_uid) values (p_code, auth.uid()) on conflict do nothing;
+    if not exists (select 1 from drpg_rooms where code = p_code and host_uid = auth.uid()) then return false; end if;
+  elsif not exists (select 1 from drpg_rooms where code = p_code) then
+    return false;
+  end if;
+  select * into cur from drpg_seats where code = p_code and role = p_role;
+  if not found then
+    insert into drpg_seats(code, role, client, uid) values (p_code, p_role, p_client, auth.uid()) on conflict do nothing;
+    return exists (select 1 from drpg_seats where code = p_code and role = p_role and client = p_client and uid = auth.uid());
+  elsif cur.client = p_client and cur.uid = auth.uid() then
+    update drpg_seats set updated_at = now() where code = p_code and role = p_role;
+    return true;
+  elsif p_role <> 'A0' and now() - cur.updated_at > interval '35 seconds' then
+    update drpg_seats set client = p_client, uid = auth.uid(), updated_at = now() where code = p_code and role = p_role and client = cur.client;
+    return exists (select 1 from drpg_seats where code = p_code and role = p_role and client = p_client and uid = auth.uid());
+  end if;
+  return false;
+end $$;
+
+create function drpg_release_seat(p_code text, p_role text) returns void
+  language sql security definer set search_path = public as $$ delete from drpg_seats where code = p_code and role = p_role and uid = auth.uid() $$;
+create function drpg_beat(p_code text, p_role text, p_client text) returns void
+  language sql security definer set search_path = public as $$ update drpg_seats set updated_at = now() where code = p_code and role = p_role and client = p_client and uid = auth.uid() $$;
+grant execute on function drpg_room_seats, drpg_claim_seat, drpg_release_seat, drpg_beat to authenticated;
+
+-- records a verified match and updates every player's stats, once per match. Only the verify-match function may call it.
+create function drpg_apply_match(p_code text, p_seed bigint, p_winner text, p_tick int, p_players jsonb) returns boolean
+  language plpgsql security definer set search_path = public as $$
+declare pl jsonb; h record; n int;
+begin
+  insert into drpg_matches(code, seed, winner, tick, players) values (p_code, p_seed, p_winner, p_tick, p_players) on conflict do nothing;
+  get diagnostics n = row_count;
+  if n = 0 then return false; end if;
+  for pl in select * from jsonb_array_elements(p_players) loop
+    insert into drpg_stats(user_id) values ((pl->>'uid')::uuid) on conflict do nothing;
+    update drpg_stats set
+      played = played + 1, wins = wins + coalesce((pl->>'win')::int, 0), kills = kills + coalesce((pl->>'kills')::int, 0),
+      deaths = deaths + coalesce((pl->>'deaths')::int, 0), assists = assists + coalesce((pl->>'assists')::int, 0),
+      dealt = dealt + coalesce((pl->>'dealt')::int, 0), healed = healed + coalesce((pl->>'healed')::int, 0),
+      taken = taken + coalesce((pl->>'taken')::int, 0), mvps = mvps + coalesce((pl->>'mvp')::int, 0), updated_at = now()
+    where user_id = (pl->>'uid')::uuid;
+    for h in select key, value from jsonb_each(coalesce(pl->'heroes', '{}'::jsonb)) loop
+      update drpg_stats set heroes = jsonb_set(heroes, array[h.key], jsonb_build_object(
+        'played', coalesce((heroes->h.key->>'played')::int, 0) + coalesce((h.value->>'played')::int, 0),
+        'wins', coalesce((heroes->h.key->>'wins')::int, 0) + coalesce((h.value->>'wins')::int, 0)), true)
+      where user_id = (pl->>'uid')::uuid;
+    end loop;
+  end loop;
+  return true;
+end $$;
+revoke all on function drpg_apply_match from public, anon, authenticated;
+grant execute on function drpg_apply_match to service_role;
+
+-- housekeeping: removes rooms, seats and messages older than a day (verified matches and stats are kept)
+create function drpg_cleanup() returns void
+  language sql security definer set search_path = public as $$
+  delete from drpg_log where code in (select code from drpg_rooms where created_at < now() - interval '1 day') or created_at < now() - interval '2 days';
+  delete from drpg_seats where code in (select code from drpg_rooms where created_at < now() - interval '1 day') or updated_at < now() - interval '1 day';
+  delete from drpg_rooms where created_at < now() - interval '1 day';
+$$;
+revoke all on function drpg_cleanup from public, anon, authenticated;`;
+const AU={user:null,mode:'in',ready:false};
+const auName=()=>AU.user?((AU.user.user_metadata||{}).username||(AU.user.email||'').split('@')[0]):'';
+const needLogin=()=>!window.MP_TRANSPORT&&!AU.user;
+async function auInit(){if(AU.ready||window.MP_TRANSPORT||!SUPABASE_CONFIG.url)return;AU.ready=true;const d=await sbClient();
+ const{data}=await d.auth.getSession();AU.user=data&&data.session?data.session.user:null;if(AU.user){auAdopt();cloudLoad()}
+ d.auth.onAuthStateChange((_e,ses)=>{const id=AU.user&&AU.user.id,nu=ses?ses.user:null;AU.user=nu;if((nu&&nu.id)!=id){if(nu){auAdopt();cloudLoad()}if(!$('#mpjoin').hidden&&!MP.on)mpOpen();if(!$('#profile').hidden)drawProfile()}})}
+function auAdopt(){const n=auName();if(PROF.owner&&PROF.owner!==AU.user.id)return;PROF.account={type:'account',email:AU.user.email,token:null};if(n)PROF.name=n;try{saveProf()}catch(e){}if(S.pn.A[0]!==undefined&&n)S.pn.A[0]=n}
+async function mpOpen(){const b=$('#mpBody');MP.tr=mpTr();$('#mpjoin').hidden=false;
+ if(!MP.tr){b.innerHTML=`<p>Online play needs a free Supabase project. One-time setup:</p><p>1. Create a project at <b>supabase.com</b>.<br>2. Open the <b>SQL Editor</b>, paste this and run it:</p><pre>${SETUP_SQL}</pre><p>3. Project Settings → API Keys: copy the <b>Project URL</b> and the <b>publishable</b> key (never the secret key) into <code>SUPABASE_CONFIG</code> in <code>config.js</code> (next to index.html).<br>4. Recommended: deploy the <code>verify-match</code> function so stats are checked by the server (see README.md). 5. Optional: under Authentication → Providers → Email, turn off <b>Confirm email</b> so new accounts can play immediately.</p>`;return}
+ try{await auInit()}catch(e){b.innerHTML=`<p style="color:var(--b)">Connection failed: ${esc(e.message)}</p>`;return}
+ if(needLogin())return auForm();
+ b.innerHTML=mpRejoinCard()+`${window.MP_TRANSPORT?'':`<div class=card style="margin-bottom:14px">Signed in as <b>${esc(auName())}</b> <span class=st>${esc(AU.user.email||'')}</span> <button onclick="auOut()" style="margin-left:8px;padding:4px 12px">Log out</button></div>`}<p>One player creates a room and shares the code; the other joins with it. You play on separate devices, each controlling one team.</p><div class=btns><button class="go" onclick="mpCreate()">Create room</button></div><div class=btns style="margin-top:14px"><input id="mpc" maxlength=5 placeholder="ROOM CODE" style="width:150px;text-transform:uppercase;letter-spacing:4px"><button onclick="mpJoin()">Join room</button></div><p id="mpErr" style="color:var(--b);margin-top:10px"></p>`}
+function auForm(){const up=AU.mode=='up';$('#mpBody').innerHTML=`<p>Log in or create an account to play online.</p><div class="seg" style="margin-bottom:12px"><button class="${up?'':'on'}" onclick="AU.mode='in';auForm()">Log in</button><button class="${up?'on':''}" onclick="AU.mode='up';auForm()">Register</button></div>
+ <input id="auEmail" type="email" autocomplete="email" placeholder="Email" style="width:100%;margin-bottom:8px">
+ ${up?'<input id="auUser" maxlength=16 autocomplete="username" placeholder="Username (shown to your opponent)" style="width:100%;margin-bottom:8px">':''}
+ <input id="auPass" type="password" autocomplete="${up?'new':'current'}-password" placeholder="Password${up?' (6+ characters)':''}" style="width:100%;margin-bottom:12px" onkeydown="if(event.key=='Enter')auSubmit()">
+ <div class=btns><button class="go" onclick="auSubmit()">${up?'Create account':'Log in'}</button></div><p id="mpErr" style="color:var(--b);margin-top:10px"></p>`}
+async function auSubmit(){const em=($('#auEmail').value||'').trim(),pw=$('#auPass').value||'',up=AU.mode=='up',un=up?($('#auUser').value||'').trim():'';
+ if(!em||!pw)return mpErr('Enter your email and password');if(up&&un.length<2)return mpErr('Pick a username (2-16 characters)');if(up&&pw.length<6)return mpErr('Password needs at least 6 characters');
+ try{mpErr(up?'Creating account…':'Logging in…');const d=await sbClient();
+  if(up){const{data,error}=await d.auth.signUp({email:em,password:pw,options:{data:{username:un}}});if(error)return mpErr(error.message);
+   if(!data.session){AU.mode='in';auForm();return mpErr('Account created. Check your email to confirm it, then log in.')}AU.user=data.session.user}
+  else{const{data,error}=await d.auth.signInWithPassword({email:em,password:pw});if(error)return mpErr(error.message);AU.user=data.session.user}
+  auAdopt();mpOpen()}catch(e){mpErr('Connection failed: '+e.message)}}
+
+/* ---- cloud profile: one row per account in drpg_profiles; this device keeps a local copy and syncs it ---- */
+const CL={state:'idle',t:null,loading:false};
+const clText=()=>({saving:'Saving to your account…',saved:'Synced to your account',error:'Could not sync, will retry on your next change'}[CL.state]||'');
+function clState(st){CL.state=st;const e=$('#pfSync');if(e)e.textContent=clText()}
+const cloudData=()=>({tagline:PROF.tagline,avatar:PROF.avatar,created:PROF.created,stats:PROF.stats,online:PROF.online,heroes:PROF.heroes,history:PROF.history});
+function cloudQueue(){if(!AU.user||CL.loading)return;clearTimeout(CL.t);clState('saving');CL.t=setTimeout(()=>{CL.t=null;cloudPush()},1200)}
+async function cloudPush(){if(!AU.user)return;try{const d=await sbClient(),r=await d.from('drpg_profiles').upsert({user_id:AU.user.id,username:auName(),data:cloudData(),updated_at:new Date().toISOString()});if(r.error)throw r.error;clState('saved')}catch(e){console.error('profile sync failed',e);clState('error')}}
+async function cloudFlush(){if(CL.t){clearTimeout(CL.t);CL.t=null;await cloudPush()}}
+function clMerge(a,b){const o={...a};o.stats={...a.stats};for(const k in b.stats)o.stats[k]=(o.stats[k]||0)+b.stats[k];
+ o.online={played:(a.online.played||0)+(b.online?b.online.played:0),wins:(a.online.wins||0)+(b.online?b.online.wins:0)};
+ o.heroes={...a.heroes};for(const k in b.heroes){const h=o.heroes[k]||(o.heroes[k]={played:0,wins:0});o.heroes[k]={played:h.played+b.heroes[k].played,wins:h.wins+b.heroes[k].wins}}
+ o.history=[...a.history,...b.history].sort((x,y)=>y.t-x.t).slice(0,20);o.tagline=a.tagline||b.tagline;return o}
+/* On login: the account's saved profile wins. Guest progress on this device is merged in once; data left by a different account is never adopted. */
+async function cloudLoad(){if(!AU.user)return;CL.loading=true;let push=false;
+ try{const d=await sbClient(),uid=AU.user.id,r=await d.from('drpg_profiles').select('data').eq('user_id',uid).maybeSingle();if(r.error)throw r.error;
+  const cloud=r.data&&r.data.data,local=PROF,guest=!local.owner&&local.stats.played>0;let next;
+  if(cloud){next=Object.assign(defProfile(),cloud);next.stats=Object.assign(defProfile().stats,cloud.stats||{});next.online=Object.assign({played:0,wins:0},cloud.online||{});if(guest){next=clMerge(next,local);push=true}}
+  else if(!local.owner||local.owner===uid){next=local;push=true}
+  else{next=defProfile();push=true}
+  next.id=local.id;next.owner=uid;next.name=auName();next.account={type:'account',email:AU.user.email,token:null};PROF=next;saveProf();
+  if(S.pn.A[0]!==undefined)S.pn.A[0]=PROF.name;clState('saved')}
+ catch(e){console.error('profile load failed',e);clState('error')}
+ CL.loading=false;if(push)await cloudPush();if(!$('#profile').hidden)drawProfile()}
+async function auOut(fromProfile){try{await cloudFlush()}catch(e){}try{const d=await sbClient();await d.auth.signOut()}catch(e){}AU.user=null;AU.mode='in';clState('idle');PROF=defProfile();try{saveProf()}catch(e){}if(fromProfile===true)drawProfile();else mpOpen()}
+const mpErr=t=>{const e=$('#mpErr');if(e)e.textContent=t};
+/* Seats: every hero has a seat (A0..A4, B0..B4). A player sits in one seat and plays that hero. Seats nobody took are played by
+   the team captain (the lowest-numbered seated player of that team), so a 2-player 5v5 still works. The host always holds A0.
+   Everything that changes the game goes through the room log and is applied in log order by every client (own moves included),
+   so late/rejoining clients can replay the log from the start seed and arrive at exactly the same state. */
+const nmOf=c=>MP.nm[c]||'Player';
+const seatOf=c=>Object.keys(MP.seats).find(r=>MP.seats[r]===c);
+const captain=t=>{for(let i=0;i<5;i++)if(MP.seats[t+i])return MP.seats[t+i];return MP.hostId};
+const ctlOf=(t,i)=>MP.seats[t+i]||captain(t);
+const ctlU=u=>MP.ctl[u.minion?u.owner:u.id];
+const mpLive=c=>Object.values(MP.seats).includes(c);
+const plink=c=>`<a class=plink onclick="mpProfile('${c}')">${esc(nmOf(c))}</a>`;
+/* ---- connection state, saved session, reliable outbox ---- */
+const PROTO=3;
+const MYV=()=>({rules:(typeof BUILD!='undefined'?BUILD.rules:'dev'),proto:PROTO,app:(typeof BUILD!='undefined'?BUILD.app:'dev')});
+const verBad=v=>!v||v.rules!==MYV().rules||v.proto!==PROTO;
+const MPK='drpg-mp';
+const mpSaved=()=>{try{const o=JSON.parse(localStorage.getItem(MPK)||'null');return o&&Date.now()-o.t<3*3600e3?o:null}catch(e){return null}};
+const mpSave=()=>{try{if(MP.on)localStorage.setItem(MPK,JSON.stringify({id:MP.id,code:MP.code,seat:MP.seat,started:MP.started,t:Date.now()}))}catch(e){}};
+const mpUnsave=()=>{try{localStorage.removeItem(MPK)}catch(e){}};
+const NETTXT={online:'● Connected',connecting:'◌ Reconnecting…',offline:'○ Offline'};
+function mpNetSet(st){MP.net=st;mpNetDraw()}
+function mpNetDraw(){const e=$('#mpnet');if(!e)return;if(!MP.on){e.hidden=true;return}e.hidden=false;e.className=MP.net||'connecting';e.textContent=NETTXT[MP.net||'connecting']+(MP.out.length?` · ${MP.out.length} unsent`:'')+(MP.ff?' · restoring match…':'')}
+addEventListener('online',()=>{if(MP.on){mpNetSet('connecting');mpFlush();MP.bus&&MP.bus.sync&&MP.bus.sync()}});
+addEventListener('offline',()=>{if(MP.on)mpNetSet('offline')});
+let MPU=0;
+function mpSend(m){if(!MP.bus)return;MP.out.push({...m,c:MP.id,team:MP.team,u:MP.id+'.'+(++MPU)+'.'+Date.now().toString(36)});mpFlush()}
+async function mpFlush(){if(MP.flushing)return;MP.flushing=true;
+ while(MP.out.length&&MP.bus){const m=MP.out[0];try{await MP.bus.send(m);MP.out.shift();mpNetSet('online');if(m.t=='act'||m.t=='to'||m.t=='ctl')setTimeout(()=>MP.bus&&MP.bus.sync&&MP.bus.sync(),600)}
+  catch(e){mpNetSet(navigator.onLine?'connecting':'offline');await new Promise(r=>setTimeout(r,1500))}}
+ MP.flushing=false;mpNetDraw()}
+/* ---- rooms ---- */
+async function mpCreate(){if(needLogin())return mpOpen();try{mpErr('Creating…');let code,tries=0;do{code=mpCode();if(++tries>6)return mpErr('Could not find a free room code, try again')}while(await MP.tr.exists(code));
+ if(!await MP.tr.claim(code,'A0',MP.id))return mpErr('Room code was just taken, try again');await mpEnter(code,'A0')}catch(e){mpErr('Connection failed: '+e.message)}}
+async function mpJoin(){if(needLogin())return mpOpen();const code=($('#mpc').value||'').trim().toUpperCase();if(code.length!=5)return mpErr('Enter the 5-letter room code');
+ try{mpErr('Joining…');if(!await MP.tr.exists(code))return mpErr('Room not found');let seat=null;for(const r of SEATPREF)if(await MP.tr.claim(code,r,MP.id)){seat=r;break}
+  if(!seat)return mpErr('That room is full');await mpEnter(code,seat)}catch(e){mpErr('Connection failed: '+e.message)}}
+async function mpRejoin(){const sv=mpSaved();if(!sv)return;if(needLogin())return mpOpen();const old=MP.id;
+ try{mpErr('Rejoining…');MP.id=sv.id;MP.tr=mpTr();if(!await MP.tr.claim(sv.code,sv.seat,sv.id)){MP.id=old;mpUnsave();mpOpen();return mpErr('Your seat was taken or the room has closed.')}await mpEnter(sv.code,sv.seat,true)}
+ catch(e){MP.id=old;MP.on=false;mpErr('Connection failed: '+e.message)}}
+const mpRejoinCard=()=>{const sv=mpSaved();return sv&&!MP.on?`<div class=card style="margin-bottom:14px">You were in room <b>${esc(sv.code)}</b> (Team ${sv.seat[0]}, seat ${+sv.seat[1]+1}${sv.started?', match in progress':''}).<div class=btns style="margin-top:8px"><button class="go" onclick="mpRejoin()">Rejoin</button><button onclick="mpForget()">Forget it</button></div></div>`:''};
+function mpForget(){mpUnsave();mpOpen()}
+function mpProf(){const s=PROF.stats,hs=Object.entries(PROF.heroes).sort((a,b)=>b[1].played-a[1].played);return{avatar:PROF.avatar,tagline:PROF.tagline||'',played:s.played,wins:s.wins,kills:s.kills,deaths:s.deaths,assists:s.assists,mvps:s.mvps,op:PROF.online.played,ow:PROF.online.wins,fav:hs[0]?hs[0][0]:''}}
+async function mpEnter(code,seat,rejoin){
+ Object.assign(MP,{on:true,started:false,code,seat,team:seat[0],host:seat=='A0',hostId:seat=='A0'?MP.id:null,seats:{},nm:{[MP.id]:PROF.name||'Player'},pf:{[MP.id]:mpProf()},rd:{},tn:{A:'',B:''},ctl:{},q:[],ended:false,sent:'',okey:'',lastCfg:'',recorded:null,hist:true,rejoin:!!rejoin,uidOf:{},ver:{},hostUid:null,vstate:'',out:[],su:new Set(),afk:{},ff:false,net:'connecting',limit:0,pend:false,tk:null,seed:null});
+ if(!rejoin){S.mode='elim';S.size=Math.max(2,Math.min(S.size||3,5));S.pn[MP.team][+seat[1]]=PROF.name||'Player'}
+ mpSave();
+ let real=null,ok,fail;const ready=new Promise((a,b)=>{ok=a;fail=b});ready.catch(()=>{});
+ MP.bus={send:m=>ready.then(()=>real.send(m)),close:()=>real&&real.close(),sync:()=>real&&real.sync&&real.sync()};
+ try{if(MP.tr.hostUid)MP.hostUid=await MP.tr.hostUid(code)}catch(e){}
+ let h;try{h=await MP.tr.open(code,mpMsg,seats=>{MP.seats=seats;if(!MP.hostId&&seats.A0)MP.hostId=seats.A0;mpBars();if(!MP.started&&!$('#setup').hidden)buildSetup();mpFit()},st=>mpNetSet(st))}catch(e){fail(e);MP.on=false;MP.bus=null;throw e}
+ real=h;ok();MP.hist=false;if(!MP.on)return;
+ mpSend({t:'hello',name:PROF.name||'Player',host:MP.host,prof:mpProf(),v:MYV()});
+ $('#mpjoin').hidden=true;
+ if(!MP.started){$('#menu').hidden=true;$('#profile').hidden=true;$('#setup').hidden=false;scrollTo(0,0);buildSetup()}
+ mpNetDraw();mpBars()}
+/* ---- inbound messages: the room log is replayed in order for everybody ---- */
+function mpMsg(m){if(!m||!MP.on)return;
+ /* when the database supplies the sender's account (_uid), a client id belongs to the first account that used it; anything else is a forgery */
+ if(m._uid){const o=MP.uidOf[m.c];if(o&&o!==m._uid)return;MP.uidOf[m.c]=m._uid}
+ if(m.u){if(MP.su.has(m.u))return;MP.su.add(m.u)}
+ if(m.c==MP.id&&!MP.hist&&m.t!='act'&&m.t!='to'&&m.t!='ctl'&&!(m.t=='start'&&MP.hostStart))return;
+ const lobby=()=>!MP.started&&!$('#setup').hidden;
+ if(m.t=='hello'){MP.nm[m.c]=m.name||'Player';MP.pf[m.c]=m.prof||null;MP.ver[m.c]=m.v||null;if(m.host&&(!MP.hostUid||!m._uid||m._uid===MP.hostUid))MP.hostId=m.c;
+  if(m.host&&m.c!==MP.id&&verBad(m.v)&&!MP.host){mpClose();ORIG.showMenu();notice('Update needed',`This room runs a different version of the game (host: ${m.v?m.v.app+' build '+m.v.rules:'older'}, you: ${MYV().app} build ${MYV().rules}). Reload the page to get the latest version, then join again.`,6000);return}
+  if(lobby())buildSetup()}
+ else if(m.t=='slots'){for(const it of m.items){S.picks[it.team][it.i]=it.hero;S.pn[it.team][it.i]=it.pn}
+  for(const t in m.tn)MP.tn[t]=m.tn[t];for(const t in m.king)S.king[t]=m.king[t];if(lobby())buildSetup()}
+ else if(m.t=='ready'){MP.rd[m.c]=!!m.v;if(lobby())buildSetup();else mpBars()}
+ else if(m.t=='cfg'&&(!MP.host||MP.hist)){S.mode=m.mode;S.size=m.size;$('#goal').value=m.goal;$('#xp').value=m.xp;$('#ttl').value=String(m.ttl||0);if(!MP.hist){mpUnready();mpFit()}if(lobby())buildSetup()}
+ else if(m.t=='start')mpBegin(m);
+ else if(m.t=='act'||m.t=='to'||m.t=='ctl'){m.t0=Date.now();MP.q.push(m)}
+ else if(m.t=='chat'){if(!MP.hist&&!MP.ff&&G&&G.units[m.id])say(G.units[m.id],m.text)}
+ else if(m.t=='leave'){if(m.c==MP.id)return;MP.rd[m.c]=false;
+  if(!MP.started&&m.c===MP.hostId&&!MP.host){mpClose();ORIG.showMenu();notice('Room closed','The host left the room.',3000);return}
+  if(MP.started&&G&&!MP.ended&&!MP.ff)log(`<b>${esc(nmOf(m.c))}</b> left the match`);
+  if(lobby())buildSetup();else mpBars()}}
+function mpUnready(){if(MP.rd[MP.id]){MP.rd[MP.id]=false;mpSend({t:'ready',v:false})}}
+function mpCfg(){return{t:'cfg',mode:S.mode,size:S.size,goal:+$('#goal').value||20,xp:+$('#xp').value||25,ttl:+($('#ttl')||{}).value||0}}
+/* send what this player controls (hero picks, names) so everyone's lobby matches */
+function mpSync(){if(!MP.on||MP.started||!MP.seat||MP.hist)return;const n=S.size,items=[],tn={},king={},own=[];
+ for(const t of 'AB'){for(let i=0;i<n;i++)if(ctlOf(t,i)===MP.id){const mineSeat=MP.seats[t+i]===MP.id,it={team:t,i,hero:S.picks[t][i],pn:mineSeat?(S.pn[t][i]||PROF.name||'Player'):(PROF.name||'Player')};items.push(it);if(mineSeat)own.push(it)}
+  if(captain(t)===MP.id){const el=$('#name'+t);tn[t]=el?el.value:MP.tn[t];MP.tn[t]=tn[t];king[t]=S.king[t]||0}}
+ const key=JSON.stringify({items,tn,king}),ok=JSON.stringify({own,tn,king});
+ if(key!==MP.sent){MP.sent=key;if(MP.okey&&ok!==MP.okey)mpUnready();MP.okey=ok;mpSend({t:'slots',items,tn,king})}
+ if(MP.host){const c=mpCfg(),ck=JSON.stringify(c);if(ck!==MP.lastCfg){MP.lastCfg=ck;mpSend(c)}}mpBars()}
+/* move to another seat (also used when the host shrinks the team size under you) */
+async function mpMove(role){if(MP.started||!MP.on||MP.host||MP.seats[role])return false;try{if(!await MP.tr.claim(MP.code,role,MP.id))return false;
+  const old=MP.seat;MP.seat=role;MP.team=role[0];MP.seats[role]=MP.id;delete MP.seats[old];try{MP.tr.release(MP.code,old)}catch(e){}
+  S.pn[MP.team][+role[1]]=PROF.name||'Player';MP.sent='';mpUnready();mpSave();buildSetup();return true}catch(e){return false}}
+async function mpFit(){if(MP.started||MP.fitting||!MP.on||!MP.seat||MP.host||+MP.seat[1]<S.size)return;MP.fitting=true;
+ const cand=[];for(const t of [MP.team,opp()])for(let i=0;i<S.size;i++)cand.push(t+i);
+ for(const r of cand){if(MP.seats[r])continue;if(await mpMove(r))break}MP.fitting=false}
+function mpCan(){const n=S.size,cl=[...new Set(Object.values(MP.seats))],wait=[];
+ for(const c of cl){if(c===MP.hostId)continue;const r=seatOf(c);if(+r[1]>=n)wait.push(nmOf(c)+' (needs a seat)');else if(MP.ver[c]&&verBad(MP.ver[c]))wait.push(nmOf(c)+' (needs to update the game)');else if(!MP.rd[c])wait.push(nmOf(c))}
+ const hasB=Object.keys(MP.seats).some(r=>r[0]=='B'&&+r[1]<n);return{ok:!wait.length&&hasB&&cl.length>1,wait,hasB,count:cl.length}}
+/* ---- profile popup: a player's public summary, sent along with their hello ---- */
+function mpProfile(c){const p=MP.pf[c],nm=nmOf(c),r=seatOf(c)||(MP.started&&G?(()=>{const u=G.units.find(x=>!x.minion&&MP.ctl[x.id]===c);return u?u.team:''})():''),live=mpLive(c)||c===MP.id,tile=(l,v)=>`<div class=pt><b>${v}</b><span>${l}</span></div>`;
+ let h=`<div class=pfhead><div class=pfav>${p&&H[p.avatar]?sprite(p.avatar):''}</div><div><h1 style="margin:0">${esc(nm)}${c===MP.id?' (you)':''}</h1><div class=st>${esc((p&&p.tagline)||'')}</div><div class=st>${live?'● Connected':'○ Offline'}${r?' · Team '+esc(String(r)[0]):''}${c===MP.hostId?' · host':''}</div></div></div>`;
+ if(p){const kd=(p.deaths?p.kills/p.deaths:p.kills).toFixed(2);h+=`<div class=ptiles style="margin-top:12px">${tile('Matches',p.played)}${tile('Wins',p.wins)}${tile('Win rate',p.played?Math.round(100*p.wins/p.played)+'%':'-')}${tile('K/D',kd)}${tile('Assists',p.assists)}${tile('MVPs',p.mvps)}${tile('Online matches',p.op)}${tile('Online wins',p.ow)}${tile('Favourite hero',esc(p.fav||'-'))}</div>`}
+ else h+='<p class=st>No profile details were shared by this player.</p>';
+ h+='<div id="mpProfVer" class=st style="margin-top:10px"></div>';$('#mpProfBody').innerHTML=h;$('#mpprof').hidden=false;
+ if(MP.uidOf[c]&&!window.MP_TRANSPORT)statsOf(MP.uidOf[c]).then(s=>{const e=$('#mpProfVer');if(e)e.innerHTML=s?`<b>Verified online record</b><div class=ptiles style="margin-top:8px">${vTiles(s)}</div>`:'No verified online matches yet. The numbers above are self-reported.'},()=>{})}
+function mpProfileUnit(id){const u=G&&G.units[id];const c=u&&ctlU(u);if(c)mpProfile(c)}
+const mpPlayers=t=>{const out=[];if(!G)return out;for(const u of G.units){if(u.minion||u.team!==t)continue;const c=MP.ctl[u.id];if(c&&!out.includes(c))out.push(c)}return out};
+/* ---- turn timer: if the player whose turn it is does nothing, a shared 'to' message skips the turn on every client ---- */
+const mpLimit=()=>{if(!MP.limit||!G||!G.cur)return 0;const c=ctlU(G.cur);return (MP.afk[c]||0)>=2?Math.min(MP.limit,8):MP.limit};
+function mpTurnWatch(){if(MP.ff||G.busy||winner()||!G.cur)return;if(MP.tk!==G.tick){MP.tk=G.tick;MP.tt0=Date.now();MP.toSent=false;MP.pend=false}
+ const lim=mpLimit();if(!lim||MP.toSent)return;const el=(Date.now()-MP.tt0)/1000,live=[...new Set(Object.values(MP.seats))].sort(),rank=Math.max(0,live.indexOf(MP.id));
+ if(el>lim+rank*1.2){MP.toSent=true;mpSend({t:'to',k:G.tick,who:ctlU(G.cur)})}}
+function mpTick(){const e=$('#mptm');if(!e||!MP.started||!G||!G.cur||G.busy||winner()||MP.ff){if(e)e.textContent='';return}const l=mpLimit();if(!l){e.textContent='';return}const left=Math.max(0,Math.ceil(l-(Date.now()-MP.tt0)/1000));e.textContent=`⏱ ${left}s`;e.className=left<=10?'low':''}
+setInterval(mpTick,500);
+function mpBars(){const b=$('#mpbar');if(!MP.on){b.hidden=true;$('#mpgbar').hidden=true;return}
+ const can=mpCan(),roster=t=>Object.keys(MP.seats).filter(r=>r[0]==t).sort().map(r=>plink(MP.seats[r])+(MP.seats[r]===MP.hostId?' (host)':'')+(MP.rd[MP.seats[r]]?' ✓':'')).join(', ')||'-';
+ b.hidden=false;b.innerHTML=`Room <b>${MP.code}</b> · you are <b>Team ${MP.team}</b>, seat ${+MP.seat[1]+1}${MP.host?' (host)':''} · ${can.count} player${can.count==1?'':'s'} · v${esc(MYV().app)}<br><span class=st>Team A: ${roster('A')} · Team B: ${roster('B')}</span>${MP.host?`<br><span class=st>${!can.hasB?'Waiting for a player on Team B':can.wait.length?'Waiting on: '+esc(can.wait.join(', ')):'Everyone is ready'}</span>`:''}`;
+ const g=$('#goBtn');if(g){g.onclick=mpGo;g.textContent=MP.host?'Start match':(MP.rd[MP.id]?'Not ready':'Ready');g.disabled=MP.host?!can.ok:false}
+ if(MP.started&&G){const gb=$('#mpgbar'),cu=G.cur,c=cu&&ctlU(cu),mine=c===MP.id,off=c&&!mpLive(c),take=off&&cu&&!MP.ff&&(cu.team===MP.team||MP.host);gb.hidden=false;
+  const who=['A','B'].map(t=>'Team '+t+': '+mpPlayers(t).map(x=>`<a class=plink onclick="mpProfile('${x}')">${(mpLive(x)||x===MP.id)?'●':'○'} ${esc(nmOf(x))}</a>`).join(', ')).join(' · ');
+  gb.innerHTML=MP.ff?'<b>Restoring the match…</b>':MP.ended?'<b>Match ended</b>':(cu&&!winner()?`Online · you are <b>Team ${MP.team}</b> · ${mine?'<b>your turn</b>':`waiting for ${plink(c)}${off?' (offline)':''} to play ${esc(cu.name)}`} <span id="mptm"></span>${take?' <button onclick="mpTakeover()" style="padding:4px 12px;margin-left:8px">Take over</button>':''}`:`Online · you are <b>Team ${MP.team}</b>`)+(winner()&&vsText()?`<br><b>${vsText()}</b>`:'')+`<br><span class=st>${who}</span>`;
+  $('#panel').classList.toggle('wait',!!cu&&!mine&&!winner());mpTick()}
+ mpNetDraw()}
+/* ---- verified results: after a match, ask the server to replay it; only the server writes verified stats ---- */
+async function mpVerify(){const code=MP.code;if(window.MP_TRANSPORT||!SUPABASE_CONFIG.url||!AU.user){MP.vstate='';return}
+ MP.vstate='checking';mpBars();
+ try{const d=await sbClient();
+  for(let i=0;i<4;i++){const r=await d.functions.invoke('verify-match',{body:{code}});
+   if(r.error){MP.vstate=(r.error.context&&r.error.context.status===404)?'unavailable':'error';MP.verr=String(r.error.message||'');break}
+   if(r.data&&r.data.verified){MP.vstate='verified';break}
+   if(r.data&&/not finished|never started/.test(r.data.error||'')&&i<3){await new Promise(x=>setTimeout(x,2500));continue}
+   MP.vstate='rejected';MP.verr=(r.data&&r.data.error)||'';break}}
+ catch(e){MP.vstate='unavailable'}
+ if(MP.vstate=='verified')VS.own=null;mpBars();if(!$('#profile').hidden)drawProfile()}
+const vsText=()=>({checking:'… verifying the result',verified:'✔ Result verified by the server',rejected:'⚠ Result could not be verified'+(MP.verr?' ('+esc(MP.verr)+')':''),error:'⚠ Verification failed, try again later',unavailable:'Result not verified (verification is not set up on this server)'}[MP.vstate]||'');
+const VS={own:null,busy:false};
+async function statsOf(uid){const d=await sbClient(),r=await d.from('drpg_stats').select('*').eq('user_id',uid).maybeSingle();return r.data||null}
+const vTiles=s=>{const t=(l,v)=>`<div class=pt><b>${v}</b><span>${l}</span></div>`;return t('Verified matches',s.played)+t('Verified wins',s.wins)+t('Win rate',s.played?Math.round(100*s.wins/s.played)+'%':'-')+t('K/D',(s.deaths?s.kills/s.deaths:s.kills).toFixed(2))+t('MVPs',s.mvps)+t('Assists',s.assists)}
+/* profile page: your own verified record, loaded from the database */
+function verifiedBlock(){if(window.MP_TRANSPORT||!SUPABASE_CONFIG.url||!AU.user)return'';
+ if(VS.own===null&&!VS.busy){VS.busy=true;statsOf(AU.user.id).then(s=>{VS.own=s||false},()=>{VS.own=false}).then(()=>{VS.busy=false;if(!$('#profile').hidden)drawProfile()})}
+ return`<h3>Verified online record</h3>`+(VS.own?`<div class=ptiles>${vTiles(VS.own)}</div><div class=st style="margin-top:6px">Counted by the server from replayed matches, so it cannot be edited.</div>`:VS.own===false?'<div class=st>No verified online matches yet. Play an online match and it will appear here.</div>':'<div class=st>Loading…</div>')}
+function mpTakeover(){const u=G&&G.cur;if(!u||!MP.started)return;mpSend({t:'ctl',unit:u.minion?u.owner:u.id,to:MP.id})}
+function mpGo(){if(!MP.on)return start();$('#err').textContent='';
+ if(!MP.host){const v=!MP.rd[MP.id];MP.rd[MP.id]=v;mpSend({t:'ready',v});buildSetup();return}
+ const can=mpCan();if(!can.ok)return;mpSync();const n=S.size,snap={cfg:mpCfg(),ctl:{}};
+ for(const t of 'AB'){const p=S.picks[t].slice(0,n);if(new Set(p).size<p.length)return $('#err').textContent=`Team ${t} has duplicate heroes!`;
+  const pn=[];for(let i=0;i<n;i++){const c=ctlOf(t,i);snap.ctl[t+i]=c;pn.push((S.pn[t][i]||nmOf(c)).slice(0,16))}
+  snap[t]={name:MP.tn[t]||('Team '+t),picks:p,pn,king:S.king[t]||0}}
+ MP.hostStart=1;mpSend({t:'start',seed:Math.floor(Math.random()*4294967296),snap,v:MYV()})}
+function mpBegin(m){if(MP.started)return;if(MP.hostUid&&m._uid&&m._uid!==MP.hostUid)return;
+ if(m.v&&verBad(m.v)){mpClose();ORIG.showMenu();notice('Update needed','This match uses a different version of the game. Reload the page to update, then rejoin.',6000);return}
+if(MP.hist&&!MP.rejoin){mpClose();ORIG.showMenu();notice('Match in progress','That room has already started its match.',3500);return}
+ if(m.c==MP.id&&!MP.hostStart&&!MP.hist)return;const n=m.snap,sz=n.cfg.size;
+ MP.hostId=m.c;S.mode=n.cfg.mode;S.size=sz;$('#goal').value=n.cfg.goal;$('#xp').value=n.cfg.xp;
+ for(const q of 'AB'){S.picks[q]=n[q].picks.slice();S.pn[q]=n[q].pn.slice();S.king[q]=n[q].king}
+ MP.ctl={};for(let i=0;i<sz;i++){MP.ctl[i]=n.ctl['A'+i];MP.ctl[sz+i]=n.ctl['B'+i]}
+ MP.limit=n.cfg.ttl||0;MP.seed=m.seed;MP.afk={};MP.rx={ctl:MP.ctl,hostId:MP.hostId,limit:MP.limit,afk:MP.afk,lastTs:m._ts||0};
+ if(MP.hist&&MP.rejoin){MP.ff=true;window.FF=true}
+ MP.started=true;mpSave();$('#setup').hidden=false;buildSetup();for(const q of 'AB')$('#name'+q).value=n[q].name;
+ seedRng(m.seed);MP.hostStart=0;start();mpBars()}
+/* gate the in-game inputs: only the player who controls the hero whose turn it is may act. A move is only sent here; it is applied
+   (by everyone, including the sender) when it comes back through the room log, which keeps the order identical everywhere. */
+function mpAct(f,a){if(!MP.on||!MP.started)return ORIG[f](...a);const u=G&&G.cur;if(!u||G.busy||ctlU(u)!==MP.id||winner()||MP.ended||MP.ff||MP.pend)return;
+ if(f=='clickCard'&&!G.sel)return;MP.pend=true;MP.pendAt=Date.now();mpSend({t:'act',f,a,k:G.tick})}
+pick=i=>mpAct('pick',[i]);clickCard=id=>mpAct('clickCard',[id]);upg=i=>mpAct('upg',[i]);
+function mpFFcheck(){if(!MP.ff||MP.hist||!G||G.busy)return;MP.ff=false;window.FF=false;try{$('#notice').hidden=true;closeStage()}catch(e){}render();mpBars()}
+setInterval(()=>{if(!MP.on||!MP.started||!G)return;if(MP.pend&&Date.now()-MP.pendAt>10000)MP.pend=false;mpTurnWatch();
+ const m=MP.q[0];if(!m){mpFFcheck();return}
+ /* whether a move applies, waits or is dropped is decided by ruleStep in engine.js (the server replay uses the same function) */
+ const r=ruleStep(m,MP.rx,(f,a)=>ORIG[f](...a));
+ if(r.st=='wait'){if(!G.busy&&m.t!='ctl'&&Date.now()-m.t0>8000){MP.q.shift();if(m.c===MP.id)MP.pend=false}return}
+ MP.q.shift();
+ if(r.st=='over'){MP.q.length=0;mpFFcheck();return}
+ if(r.st=='dropped'){if(m.c===MP.id)MP.pend=false;return}
+ if(m.t=='ctl'){mpBars();return}
+ if(m.t=='to'){if(r.who===MP.id)MP.pend=false}else if(m.c===MP.id)MP.pend=false},60);
+function uiSay(t){const u=speaker();if(!u)return;if(MP.on&&MP.started)mpSend({t:'chat',id:u.id,text:String(t).slice(0,60)});say(u,t)}
+render=function(){const r=ORIG.render.apply(this,arguments);if(MP.on&&MP.started)mpBars();return r};
+buildChat=function(){ORIG.buildChat();if(MP.on&&MP.started){const s=$('#cwho');if(s){[...s.options].forEach(o=>{if(o.value=='cur'||ctlU(G.units[+o.value])!==MP.id)o.remove()});if(s.options.length)s.value=s.options[0].value}}};
+/* setup screen in online mode: the host owns mode/size/goal/timer; every player edits only the heroes they control */
+buildSetup=function(){if(!MP.on||MP.started)return ORIG.buildSetup();
+ if(S.mode=='ffa')S.mode='elim';S.ffaN=3;ORIG.buildSetup();const n=S.size;
+ for(const x of document.querySelectorAll('#sizeSeg button,#modeSeg button'))x.disabled=!MP.host;$('#goal').disabled=!MP.host;$('#xp').disabled=!MP.host;$('#ttlL').hidden=false;$('#ttl').disabled=!MP.host;
+ for(const x of document.querySelectorAll('#modeSeg button'))if(/'ffa'/.test(x.getAttribute('onclick')||''))x.remove();
+ ['A','B'].forEach((t,ti)=>{const col=$('#slots').children[ti];if(!col)return;const cap=captain(t),capMe=cap===MP.id,ni=col.querySelector('input[id^=name]');
+  if(ni){if(capMe){if(MP.tn[t]&&!ni.dataset.touched)ni.value=MP.tn[t];ni.oninput=()=>{ni.dataset.touched=1}}else{ni.value=MP.tn[t]||'Team '+t;ni.readOnly=true}}
+  const sl=col.querySelectorAll('button.slot'),pn=col.querySelectorAll('input.pn-in'),ks=col.querySelectorAll('button.ksel');
+  for(let i=0;i<n&&sl[i];i++){const role=t+i,ow=MP.seats[role],ctl=ow||cap;
+   if(ctl!==MP.id){sl[i].disabled=true;pn[i].readOnly=true}if(ks[i])ks[i].disabled=!capMe;
+   const who=ow?(ow===MP.id?'You':plink(ow))+(ow===MP.hostId?' (host)':'')+(MP.rd[ow]?' · ready':''):'Open seat'+(cap?' · played by '+plink(cap):'');
+   sl[i].insertAdjacentHTML('afterend',`<div class=st style="margin:-4px 0 8px">${who}${!ow&&!MP.host?` <button onclick="mpMove('${role}')" style="padding:3px 12px;margin-left:8px">Sit here</button>`:''}</div>`)}});
+ $('#slots').oninput=mpSync;$('#goal').oninput=$('#xp').oninput=mpSync;$('#ttl').onchange=mpSync;mpSync()};
+showMenu=function(){if(MP.on&&!MP.started)mpClose();ORIG.showMenu()};
+leave=function(){if(MP.on)mpClose();ORIG.leave()};
+function mpClose(){if(MP.bus){try{mpSend({t:'leave'});if(MP.seat)MP.tr.release(MP.code,MP.seat,true);setTimeout(()=>{try{MP.bus&&MP.bus.close()}catch(e){}},1500)}catch(e){}}mpUnsave();window.FF=false;Object.assign(MP,{on:false,started:false,team:null,seat:null,seats:{},nm:{},rd:{},ctl:{},q:[],ended:true,sent:'',okey:'',ff:false,hist:false,uidOf:{},ver:{},vstate:''});$('#mpbar').hidden=true;$('#mpgbar').hidden=true;$('#mpnet').hidden=true;$('#panel').classList.remove('wait');const g=$('#goBtn');if(g){g.onclick=()=>start();g.textContent='Start game';g.disabled=false}}
+if(SUPABASE_CONFIG.url&&SUPABASE_CONFIG.anonKey&&!window.MP_TRANSPORT)auInit().then(()=>{const sv=mpSaved();if(sv&&sv.started&&!MP.on)mpOpen()}).catch(()=>{});
