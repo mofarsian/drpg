@@ -11,9 +11,9 @@ h1{font-size:64px;line-height:1;margin:0 0 24px;text-transform:uppercase;letter-
 h2{font-size:40px;line-height:1.05;margin:.3em 0;text-transform:uppercase;font-weight:400}h3{font-size:26px;line-height:1.1;margin:.4em 0;text-transform:uppercase;font-weight:400}
 hr{border:0;border-top:1px solid var(--ink);margin:6px 0}
 button{font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--ink);padding:10px 24px;text-transform:uppercase;letter-spacing:2px;cursor:pointer}
-button:hover:not(:disabled){background:var(--ink);color:var(--paper)}
+@media(hover:hover){button:hover:not(:disabled){background:var(--ink);color:var(--paper)}}@media(hover:none){button:active:not(:disabled){background:var(--ink);color:var(--paper)}}
 button:active:not(:disabled){border-width:2px;padding:9px 23px}
-button.go{background:var(--ink);color:var(--paper)}button.go:hover:not(:disabled){background:var(--paper);color:var(--ink)}
+button.go{background:var(--ink);color:var(--paper)}@media(hover:hover){button.go:hover:not(:disabled){background:var(--paper);color:var(--ink)}}@media(hover:none){button.go:active:not(:disabled){background:var(--paper);color:var(--ink)}}
 button:disabled{background:var(--sunk);color:var(--dis);border-color:var(--soft);cursor:not-allowed}
 input{font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--ink);padding:10px 12px;letter-spacing:0}
 input:hover{background:var(--hover)}input:focus{outline:none;border-width:2px;padding:9px 11px}
@@ -56,7 +56,7 @@ svg.die:nth-of-type(2){animation-delay:.12s}svg.die:nth-of-type(3){animation-del
 .card{transition:background .25s,color .25s,outline-offset .25s}.card.hit{animation:hit .4s ease}.card.heal{animation:heal .45s ease}
 .card.act{animation:breathe 2.6s ease-in-out infinite}.card.tgt:hover{outline-offset:7px}
 .bar i{transition:width .7s cubic-bezier(.3,.7,.2,1)}.xp i{transition:width .7s ease}
-button{transition:background .15s,color .15s,border-color .15s}button:not(:disabled):hover{transform:translate(-1px,-1px)}button:not(:disabled):active{transform:none}
+button{transition:background .15s,color .15s,border-color .15s}button:not(:disabled):hover{transform:none}button:not(:disabled):active{transform:none}
 .roll{animation:rise .35s ease}#log div{animation:fade .35s ease}
 #mpprof,#mpjoin,#picker,#tree,#guide{animation:fade .2s ease}.pk{animation:rise .3s ease}
 .tile,.node,input{transition:background .15s,color .15s,border-width .1s}
@@ -221,4 +221,36 @@ th{background:var(--ink);color:var(--paper);font-weight:400;text-transform:upper
 #arena .cell{z-index:5}
 @media(max-width:640px){#arena .num{font-size:18px}}
 #panel.wait{opacity:.5;pointer-events:none}#mpbar b,#mpgbar b{letter-spacing:2px}.mpcode{font:700 34px "Redaction 35",Georgia,serif;letter-spacing:8px}#mpBody p{margin:0 0 12px}#mpBody code{background:var(--sunk);padding:1px 5px}#mpBody pre{background:var(--sunk);border:1px solid var(--ink);padding:10px;overflow:auto;font-size:12px;max-height:180px}
-.plink{cursor:pointer;text-decoration:underline dotted}#mpnet{position:fixed;left:12px;bottom:12px;z-index:40;border:1px solid var(--ink);background:var(--paper);padding:4px 12px;font-size:12px;letter-spacing:1px;text-transform:uppercase}#mpnet.connecting,#mpnet.offline{background:var(--ink);color:var(--paper)}#mptm{font-variant-numeric:tabular-nums}#mptm.low{text-decoration:underline}
+.plink{cursor:pointer;text-decoration:underline dotted}#mptm{font-variant-numeric:tabular-nums}#mptm.low{text-decoration:underline}
+
+/* ===== responsive fixes ===== */
+/* chat bar: never wider than the screen */
+.chat{grid-template-columns:minmax(0,1fr)}.chat .crow,.chat .crow>*{min-width:0}.chat select{max-width:44%}.chat .go{flex:none}
+/* connection badge lives inside the status bars, so it can never cover a button */
+.net{display:inline-block;border:1px solid var(--ink);padding:2px 10px;margin:0 8px 6px 0;font-size:11px;letter-spacing:1px;text-transform:uppercase;vertical-align:middle}
+.net.connecting,.net.offline{background:var(--ink);color:var(--paper)}
+/* update bar and popups fit small and short screens */
+#upd{max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center}
+.pk{max-height:92vh;max-height:92dvh}
+#mpprof .btns,#mpjoin .btns{position:sticky;bottom:-16px;background:var(--paper);padding:10px 0 0;margin-top:10px}
+#mpprof .ptiles{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+#mpprof .pfhead h1{overflow-wrap:anywhere}
+@media(max-width:640px){
+  .chat .crow{flex-wrap:wrap}.chat select{max-width:none;flex:1 1 100%}.chat input{flex:1 1 55%}
+  .cq button{min-height:38px;padding:6px 12px;font-size:12px}
+  .sp .tg,.mh .tg{font-size:10.5px}
+  #mpprof .pfhead h1,#mpprof h1{font-size:clamp(22px,7vw,30px)}
+  #mpprof .pfhead{gap:12px;padding:10px 12px}#mpprof .pfav{width:64px;height:76px}#mpprof .pfav .fig{width:44px;height:58px}
+  #mpprof .pt{padding:8px 10px}#mpprof .pt b{font-size:20px}
+  .net{font-size:10.5px}
+}
+/* landscape phones: the page is short, so keep the arena compact */
+@media(max-height:480px) and (orientation:landscape){#arena{max-height:230px}.pk{padding:10px 14px}}
+/* readable labels and comfortable buttons at every size */
+.sp .tg,.mh .tg{font-size:10.5px}
+.cq button{min-height:34px}
+@media(pointer:coarse){.cq button{min-height:40px}}
+
+/* hover must never move a button: moving it also moves the clickable area, which makes the pointer flicker at the edges.
+   The lift is a shadow instead, which cannot change where the button is. */
+@media(hover:hover){button:not(:disabled):hover{box-shadow:2px 2px 0 var(--ink)}button:not(:disabled):active{box-shadow:none}}

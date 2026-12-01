@@ -1,0 +1,21 @@
+# Runs on every push and pull request: the verification tests, plus a check that you rebuilt after changing the game.
+name: tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Verification tests
+        run: |
+          node verify/test-core.mjs
+          node verify/test-replay.mjs
+          node verify/test-edge-cases.mjs
+      - name: Build output is up to date
+        run: |
+          python3 build.py
+          git diff --exit-code || (echo "::error::Run python3 build.py and commit the result (version stamp, server rules, setup SQL)."; exit 1)

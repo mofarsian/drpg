@@ -61,10 +61,13 @@ function planLayout(){const T=G.teams;G.lay={pos:{},ctr:{},k:1,teams:T.slice()}}
 const WATER=[],isWater=()=>false;
 function teamLine(t){const us=G.units.filter(u=>u.team==t&&!u.gone);return[...us.filter(u=>u.minion),...us.filter(u=>!u.minion)]}
 function layoutStage(){const a=$('#arena');if(!G||!G.lay||!a||!a.querySelector('svg.bg'))return;const L=G.lay,W=a.clientWidth||640,T=G.teams,two=T.length<=2;
- const H=Math.round(two?Math.max(190,Math.min(250,W*.3)):Math.max(250,Math.min(440,W*.58))),k=Math.min(1,Math.max(.62,W/760)),floor=H*(two?.44:.5);
+ const narrow=two&&W<560,rowsN=narrow?Math.ceil(Math.max(1,...T.map(t=>teamLine(t).length))/2):0,H=Math.round(narrow?Math.max(200,46+(rowsN-1)*84+54):two?Math.max(190,Math.min(250,W*.3)):Math.max(250,Math.min(440,W*.58))),k=Math.min(1,Math.max(.62,W/760)),floor=narrow?6:H*(two?.44:.5);
  a.style.height=H+'px';L.k=k;L.ctr={};
  const anchors=two?[[.5,-1],[.5,1]]:[[.5,-1],[.5,1],[.5,0],[.5,0]];
  T.forEach((t,i)=>{const line=teamLine(t),n=line.length;if(!n)return;
+  if(narrow&&n>=3){/* phones: two columns per team and as many rows as needed, so every hero stays full size and easy to tap */
+   const dir2=i==0?-1:1,cg=Math.min(78,(W*.5-14)/2);
+   line.forEach((u,j)=>{const col=j%2,row=Math.floor(j/2),x=W/2+dir2*(12+cg*(col+.5)),y=46+row*84;L.pos[u.id]=[x,y];L.ctr[u.id]=[x,y,1]});return}
   let sx,dir,by;
   if(two){dir=i==0?-1:1;sx=.5+dir*.075;by=.62}
   else{const sp=[[.5,-1,.7],[.5,1,.7],[.5,0,.57],[.5,0,.83]][i]||[.5,0,.7];dir=sp[1];sx=sp[1]?.5+sp[1]*.09:.5;by=sp[2]}
@@ -75,7 +78,7 @@ function layoutStage(){const a=$('#arena');if(!G||!G.lay||!a||!a.querySelector('
    if(stag&&j%2){y-=18*k;}
    const dk=k*(stag&&j%2?.92:1);L.pos[u.id]=[x,y];L.ctr[u.id]=[x,y,dk]})});
  let sv='';
- for(const id in L.ctr){const[x,y]=L.ctr[id],u=G.units[id];sv+=`<ellipse class="gs ${u.team}" data-s="${id}" cx="${x.toFixed(1)}" cy="${(y+30*k).toFixed(1)}" rx="${(34*k).toFixed(1)}" ry="${(9*k).toFixed(1)}"/>`}
+ for(const id in L.ctr){const[x,y,dk]=L.ctr[id],u=G.units[id];sv+=`<ellipse class="gs ${u.team}" data-s="${id}" cx="${x.toFixed(1)}" cy="${(y+30*dk).toFixed(1)}" rx="${(34*dk).toFixed(1)}" ry="${(9*dk).toFixed(1)}"/>`}
  a.querySelector('svg.gnd').innerHTML=sv;
  a.querySelector('svg.bg').innerHTML=dungeonBg(W,H,floor);
 

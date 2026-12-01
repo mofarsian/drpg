@@ -252,7 +252,9 @@ const mpSave=()=>{try{if(MP.on)localStorage.setItem(MPK,JSON.stringify({id:MP.id
 const mpUnsave=()=>{try{localStorage.removeItem(MPK)}catch(e){}};
 const NETTXT={online:'● Connected',connecting:'◌ Reconnecting…',offline:'○ Offline'};
 function mpNetSet(st){MP.net=st;mpNetDraw()}
-function mpNetDraw(){const e=$('#mpnet');if(!e)return;if(!MP.on){e.hidden=true;return}e.hidden=false;e.className=MP.net||'connecting';e.textContent=NETTXT[MP.net||'connecting']+(MP.out.length?` · ${MP.out.length} unsent`:'')+(MP.ff?' · restoring match…':'')}
+const netText=()=>NETTXT[MP.net||'connecting']+(MP.out.length?` · ${MP.out.length} unsent`:'')+(MP.ff?' · restoring match…':'');
+const netHtml=()=>`<span class="net ${MP.net||'connecting'}">${netText()}</span>`;
+function mpNetDraw(){document.querySelectorAll('.net').forEach(e=>{e.className='net '+(MP.net||'connecting');e.textContent=netText()})}
 addEventListener('online',()=>{if(MP.on){mpNetSet('connecting');mpFlush();MP.bus&&MP.bus.sync&&MP.bus.sync()}});
 addEventListener('offline',()=>{if(MP.on)mpNetSet('offline')});
 let MPU=0;
@@ -344,12 +346,12 @@ function mpTick(){const e=$('#mptm');if(!e||!MP.started||!G||!G.cur||G.busy||win
 setInterval(mpTick,500);
 function mpBars(){const b=$('#mpbar');if(!MP.on){b.hidden=true;$('#mpgbar').hidden=true;return}
  const can=mpCan(),roster=t=>Object.keys(MP.seats).filter(r=>r[0]==t).sort().map(r=>plink(MP.seats[r])+(MP.seats[r]===MP.hostId?' (host)':'')+(MP.rd[MP.seats[r]]?' ✓':'')).join(', ')||'-';
- b.hidden=false;b.innerHTML=`Room <b>${MP.code}</b> · you are <b>Team ${MP.team}</b>, seat ${+MP.seat[1]+1}${MP.host?' (host)':''} · ${can.count} player${can.count==1?'':'s'} · v${esc(MYV().app)}<br><span class=st>Team A: ${roster('A')} · Team B: ${roster('B')}</span>${MP.host?`<br><span class=st>${!can.hasB?'Waiting for a player on Team B':can.wait.length?'Waiting on: '+esc(can.wait.join(', ')):'Everyone is ready'}</span>`:''}`;
+ b.hidden=false;b.innerHTML=`${netHtml()} Room <b>${MP.code}</b> · you are <b>Team ${MP.team}</b>, seat ${+MP.seat[1]+1}${MP.host?' (host)':''} · ${can.count} player${can.count==1?'':'s'} · v${esc(MYV().app)}<br><span class=st>Team A: ${roster('A')} · Team B: ${roster('B')}</span>${MP.host?`<br><span class=st>${!can.hasB?'Waiting for a player on Team B':can.wait.length?'Waiting on: '+esc(can.wait.join(', ')):'Everyone is ready'}</span>`:''}`;
  const g=$('#goBtn');if(g){g.onclick=mpGo;g.textContent=MP.host?'Start match':(MP.rd[MP.id]?'Not ready':'Ready');g.disabled=MP.host?!can.ok:false}
  if(MP.started&&G){const gb=$('#mpgbar'),cu=G.cur,c=cu&&ctlU(cu),mine=c===MP.id,off=c&&!mpLive(c),take=off&&cu&&!MP.ff&&(cu.team===MP.team||MP.host);gb.hidden=false;
   const who=['A','B'].map(t=>'Team '+t+': '+mpPlayers(t).map(x=>`<a class=plink onclick="mpProfile('${x}')">${(mpLive(x)||x===MP.id)?'●':'○'} ${esc(nmOf(x))}</a>`).join(', ')).join(' · ');
   gb.innerHTML=MP.ff?'<b>Restoring the match…</b>':MP.ended?'<b>Match ended</b>':(cu&&!winner()?`Online · you are <b>Team ${MP.team}</b> · ${mine?'<b>your turn</b>':`waiting for ${plink(c)}${off?' (offline)':''} to play ${esc(cu.name)}`} <span id="mptm"></span>${take?' <button onclick="mpTakeover()" style="padding:4px 12px;margin-left:8px">Take over</button>':''}`:`Online · you are <b>Team ${MP.team}</b>`)+(winner()&&vsText()?`<br><b>${vsText()}</b>`:'')+`<br><span class=st>${who}</span>`;
-  $('#panel').classList.toggle('wait',!!cu&&!mine&&!winner());mpTick()}
+  gb.insertAdjacentHTML('afterbegin',netHtml()+' ');$('#panel').classList.toggle('wait',!!cu&&!mine&&!winner());mpTick()}
  mpNetDraw()}
 /* ---- verified results: after a match, ask the server to replay it; only the server writes verified stats ---- */
 async function mpVerify(){const code=MP.code;if(window.MP_TRANSPORT||!SUPABASE_CONFIG.url||!AU.user){MP.vstate='';return}
@@ -423,5 +425,5 @@ buildSetup=function(){if(!MP.on||MP.started)return ORIG.buildSetup();
  $('#slots').oninput=mpSync;$('#goal').oninput=$('#xp').oninput=mpSync;$('#ttl').onchange=mpSync;mpSync()};
 showMenu=function(){if(MP.on&&!MP.started)mpClose();ORIG.showMenu()};
 leave=function(){if(MP.on)mpClose();ORIG.leave()};
-function mpClose(){if(MP.bus){try{mpSend({t:'leave'});if(MP.seat)MP.tr.release(MP.code,MP.seat,true);setTimeout(()=>{try{MP.bus&&MP.bus.close()}catch(e){}},1500)}catch(e){}}mpUnsave();window.FF=false;Object.assign(MP,{on:false,started:false,team:null,seat:null,seats:{},nm:{},rd:{},ctl:{},q:[],ended:true,sent:'',okey:'',ff:false,hist:false,uidOf:{},ver:{},vstate:''});$('#mpbar').hidden=true;$('#mpgbar').hidden=true;$('#mpnet').hidden=true;$('#panel').classList.remove('wait');const g=$('#goBtn');if(g){g.onclick=()=>start();g.textContent='Start game';g.disabled=false}}
+function mpClose(){if(MP.bus){try{mpSend({t:'leave'});if(MP.seat)MP.tr.release(MP.code,MP.seat,true);setTimeout(()=>{try{MP.bus&&MP.bus.close()}catch(e){}},1500)}catch(e){}}mpUnsave();window.FF=false;Object.assign(MP,{on:false,started:false,team:null,seat:null,seats:{},nm:{},rd:{},ctl:{},q:[],ended:true,sent:'',okey:'',ff:false,hist:false,uidOf:{},ver:{},vstate:''});$('#mpbar').hidden=true;$('#mpgbar').hidden=true;$('#panel').classList.remove('wait');const g=$('#goBtn');if(g){g.onclick=()=>start();g.textContent='Start game';g.disabled=false}}
 if(SUPABASE_CONFIG.url&&SUPABASE_CONFIG.anonKey&&!window.MP_TRANSPORT)auInit().then(()=>{const sv=mpSaved();if(sv&&sv.started&&!MP.on)mpOpen()}).catch(()=>{});

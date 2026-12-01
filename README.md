@@ -52,3 +52,14 @@ Tests: `node verify/test-core.mjs`, `node verify/test-replay.mjs`, `node verify/
 - The SQL and the Edge Function were written and reviewed but not run against a live Supabase project; everything else was tested. Try one online match end to end after deploying.
 - Online play needs a connection; a dropped player's seat is held for about 35 seconds, then teammates can take over.
 - The installable app was tested in Chromium. Safari on iPhone installs through "Add to Home Screen" and may behave differently.
+
+## GitHub
+
+`cd` into this folder, then either `gh repo create drpg --private --source=. --push` (GitHub CLI), or create an empty repo on github.com and run `git init -b main && git add . && git commit -m "DRPG" && git remote add origin <repo-url> && git push -u origin main`.
+
+The workflows in `.github/workflows/`:
+- `ci.yml` runs the verification tests on every push and fails if you forgot `python3 build.py`.
+- `pages.yml` publishes `app/` to GitHub Pages on every push to `main`. Set Settings > Pages > Source to "GitHub Actions", and add the repository variables `SUPABASE_URL` and `SUPABASE_ANON_KEY`. The workflow writes `config.js` from them, so the repo keeps an empty `config.js`. (Pages on a private repo needs a paid GitHub plan.)
+- `function.yml` (optional) redeploys `verify-match` when it changes. Needs the secret `SUPABASE_ACCESS_TOKEN` and the variable `SUPABASE_PROJECT_REF`.
+
+Never commit your Supabase *secret* key. The URL and publishable key are public by design (every visitor's browser downloads them), so they are safe in `config.js` if you would rather commit them.

@@ -1,4 +1,5 @@
--- DRPG upgrade for a project set up with the earlier versions. Run it once in the SQL Editor.
+-- DRPG upgrade for a project set up with the earlier versions.
+-- Safe to run more than once: it drops and recreates its own policies and functions, and never touches your data.
 -- (It replaces the open policies on the seat table, so run it while nobody is mid-match.)
 
 create table if not exists drpg_rooms (code text primary key, host_uid uuid not null, created_at timestamptz default now());
@@ -21,6 +22,10 @@ alter table drpg_stats enable row level security;
 
 drop policy if exists "log add" on drpg_log;
 drop policy if exists "seats all" on drpg_seats;
+drop policy if exists "rooms read" on drpg_rooms;
+drop policy if exists "seats read" on drpg_seats;
+drop policy if exists "matches read" on drpg_matches;
+drop policy if exists "stats read" on drpg_stats;
 create policy "rooms read" on drpg_rooms for select to authenticated using (true);
 create policy "log add" on drpg_log for insert to authenticated with check (uid = auth.uid());
 create policy "seats read" on drpg_seats for select to authenticated using (true);
@@ -31,7 +36,11 @@ revoke insert, update, delete on drpg_seats from authenticated;
 grant select on drpg_rooms, drpg_seats, drpg_matches, drpg_stats to authenticated;
 
 drop function if exists drpg_room_seats(text);
+drop function if exists drpg_claim_seat(text, text, text);
+drop function if exists drpg_release_seat(text, text);
 drop function if exists drpg_beat(text, text, text);
+drop function if exists drpg_apply_match(text, bigint, text, int, jsonb);
+drop function if exists drpg_cleanup();
 
 -- who is sitting where, with each seat's age measured on the database clock (so wrong local clocks cannot matter)
 create function drpg_room_seats(p_code text) returns table(role text, client text, age_s double precision)

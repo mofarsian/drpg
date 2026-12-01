@@ -1,0 +1,16 @@
+# Optional: redeploys the verify-match function whenever it changes on main.
+# One-time: Settings > Secrets and variables > Actions: secret SUPABASE_ACCESS_TOKEN (supabase.com/dashboard/account/tokens),
+# variable SUPABASE_PROJECT_REF (the part of your project URL before .supabase.co).
+name: deploy verify-match
+on:
+  push: { branches: [main], paths: ['supabase/functions/**'] }
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - run: supabase functions deploy verify-match --project-ref "${{ vars.SUPABASE_PROJECT_REF }}"
+        env: { SUPABASE_ACCESS_TOKEN: "${{ secrets.SUPABASE_ACCESS_TOKEN }}" }
