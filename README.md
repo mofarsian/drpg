@@ -2,6 +2,7 @@
 
 A turn-based dice RPG for 2 to 10 players, as an installable web app (PWA). Local hot-seat play works offline; online play uses Supabase.
 
+
 ## What is in this folder
 
 | Folder / file | What it is |
