@@ -254,18 +254,3 @@ th{background:var(--ink);color:var(--paper);font-weight:400;text-transform:upper
 /* hover must never move a button: moving it also moves the clickable area, which makes the pointer flicker at the edges.
    The lift is a shadow instead, which cannot change where the button is. */
 @media(hover:hover){button:not(:disabled):hover{box-shadow:2px 2px 0 var(--ink)}button:not(:disabled):active{box-shadow:none}}
-
-/* Loading and skeleton states */
-.skel{display:block;position:relative;overflow:hidden;background:var(--soft);border:1px solid var(--dis);border-radius:2px}
-.skel::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(100deg,transparent 15%,color-mix(in srgb,var(--paper) 72%,transparent) 48%,transparent 80%);animation:skel-shimmer 1.35s ease-in-out infinite}
-@keyframes skel-shimmer{to{transform:translateX(100%)}}
-.skel-line{height:12px;width:78%;margin:10px 0}.skel-line.wide{width:95%;height:18px}.skel-line.short{width:48%}
-.skel-avatar{width:54px;height:70px;margin:0 auto 8px;background:repeating-linear-gradient(135deg,var(--soft) 0 2px,var(--paper) 2px 6px)}
-.skel-hero .skel-line{width:48px;height:8px;margin:0 auto 8px}
-.skel-card{padding:12px;border:1px solid var(--dis);margin:12px 0}.skel-button{height:42px;width:100%;margin-top:14px}
-.online-skeleton{padding:4px 0}.online-skeleton .skel-line{margin:12px 0}
-.load-spinner{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;margin-right:8px;animation:load-spin .7s linear infinite}
-@keyframes load-spin{to{transform:rotate(360deg)}}
-#mpErr.is-loading{display:flex;align-items:center}
-@media(prefers-reduced-motion:reduce){.skel::after,.load-spinner{animation:none}.skel::after{transform:none;opacity:.25}}
-body.calm .skel::after,body.calm .load-spinner{animation:none}
