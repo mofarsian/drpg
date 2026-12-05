@@ -1,6 +1,9 @@
 # Publishes the app/ folder to GitHub Pages on every push to main.
-# One-time: repo Settings > Pages > Source = "GitHub Actions". Then Settings > Secrets and variables > Actions > Variables:
-# SUPABASE_URL and SUPABASE_ANON_KEY (the publishable key; it is public by design, so a variable is fine).
+# One-time: repo Settings > Pages > Source = "GitHub Actions".
+# Your Supabase keys can come from either place (the keys are public by design, so a variable is fine):
+#   A) Settings > Secrets and variables > Actions > Variables (or Secrets): SUPABASE_URL and SUPABASE_ANON_KEY, or
+#   B) simply commit app/config.js with your keys in it.
+# If the two settings in (A) are missing or empty, the config.js from the repository is published unchanged.
 name: publish game
 on:
   push: { branches: [main] }
@@ -13,9 +16,22 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
     steps:
       - uses: actions/checkout@v4
-      - name: Write config.js from the repository variables
-        env: { URL: "${{ vars.SUPABASE_URL }}", KEY: "${{ vars.SUPABASE_ANON_KEY }}" }
-        run: printf 'const SUPABASE_CONFIG={url:"%s",anonKey:"%s"};\n' "$URL" "$KEY" > app/config.js
+      - name: Write config.js from the settings (only when both are set)
+        env:
+          URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          KEY: ${{ vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$URL" ] && [ -n "$KEY" ]; then
+            printf 'const SUPABASE_CONFIG={url:"%s",anonKey:"%s"};\n' "$URL" "$KEY" > app/config.js
+            echo "config.js written from the repository settings"
+          else
+            echo "SUPABASE_URL / SUPABASE_ANON_KEY are not set; publishing the config.js from the repository"
+          fi
+      - name: Check that the published config.js has keys
+        run: |
+          if ! grep -Eq "url: *[\"'][^\"']+[\"']" app/config.js || ! grep -Eq "anonKey: *[\"'][^\"']+[\"']" app/config.js; then
+            echo "::warning::app/config.js has no Supabase url/anonKey, so online play will show the setup screen on the live site. Set the SUPABASE_URL and SUPABASE_ANON_KEY settings, or commit app/config.js with your keys."
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: app }
