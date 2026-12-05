@@ -1,8 +1,9 @@
 /* DRPG: installable app support. Registers the service worker and offers updates without interrupting a match. */
 (function(){
   if(!('serviceWorker' in navigator)||!/^https?:$/.test(location.protocol))return;
-  let reloading=false;
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloading)return;reloading=true;location.reload()});
+  let reloading=false,hadController=!!navigator.serviceWorker.controller;
+  /* the very first install also fires 'controllerchange' (the worker takes control); only a real update should reload the page */
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadController){hadController=true;return}if(reloading)return;reloading=true;location.reload()});
   function banner(sw){
     if(document.getElementById('upd'))return;
     const b=document.createElement('div');b.id='upd';
@@ -12,7 +13,7 @@
     const inMatch=()=>typeof MP!=='undefined'&&MP.on&&MP.started&&!MP.ended&&typeof G!=='undefined'&&G&&!winner();
     const sync=()=>{const m=inMatch();t.textContent=m?'A new version is ready. Update after your match.':'A new version is ready.';btn.textContent='Update now';btn.disabled=m};
     sync();setInterval(sync,1500);
-    btn.onclick=()=>sw.postMessage('skip');
+    btn.onclick=()=>{btn.disabled=true;if(window.Load)Load.show('Updating…',{sub:'The game will reload in a moment',delay:0});sw.postMessage('skip')};
   }
   navigator.serviceWorker.register('sw.js').then(reg=>{
     if(reg.waiting&&navigator.serviceWorker.controller)banner(reg.waiting);

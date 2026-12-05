@@ -1,4 +1,21 @@
 /* DRPG screen code: menus, arena, profile, setup. The rules live in engine.js; online play lives in net.js. */
+
+/* ---- loading helpers: busy buttons, a delayed full-screen overlay, skeleton blocks ---- */
+const Load=(()=>{let timer=null;const el=()=>document.getElementById('loading');
+ const row=(w,cls='t')=>`<span class="sk ${cls}" style="width:${w}"></span>`;
+ const sk={
+  tiles:(n=6)=>`<div class="ptiles skel" aria-hidden="true">${Array.from({length:n},()=>`<div class=pt>${row('42%','h')}${row('72%')}</div>`).join('')}</div>`,
+  form:()=>`<div class=skel aria-hidden="true">${row('88%')}${row('64%')}<span class="sk btn" style="margin-top:18px"></span><span class="sk btn"></span></div>`,
+  stage:()=>`<div class=skel aria-hidden="true"><div style="display:flex;gap:10px"><span class="sk" style="width:50%;height:56px"></span><span class="sk" style="width:50%;height:56px"></span></div><span class="sk box" style="margin-top:10px"></span>${row('82%')}${row('58%')}</div>`};
+ /* the overlay only appears if the wait lasts longer than `delay` ms, so quick actions never flash it */
+ function show(msg,o={}){clearTimeout(timer);timer=setTimeout(()=>{const e=el();if(!e)return;e.querySelector('.lmsg').textContent=msg||'';e.querySelector('.lsub').textContent=o.sub||'';e.querySelector('.lsk').innerHTML=o.skel?sk[o.skel]():'';e.hidden=false;e.setAttribute('aria-busy','true')},o.delay===undefined?180:o.delay)}
+ function hide(){clearTimeout(timer);const e=el();if(e){e.hidden=true;e.removeAttribute('aria-busy')}}
+ /* a button shows the die spinner and a short label while its action runs */
+ function busy(b,on,label){if(!b)return;if(on){if(b.dataset.l===undefined)b.dataset.l=b.innerHTML;b.innerHTML='<span class=spin></span> '+esc(label||'');b.disabled=true;b.classList.add('busy');b.setAttribute('aria-busy','true')}
+  else if(b.dataset.l!==undefined){b.innerHTML=b.dataset.l;delete b.dataset.l;b.disabled=false;b.classList.remove('busy');b.removeAttribute('aria-busy')}}
+ async function run(msg,o,fn){show(msg,o);try{return await fn()}finally{if(!window.FF)hide()}}   /* a match being restored keeps its own overlay */
+ function ready(){const b=document.getElementById('boot');if(!b)return;const rm=()=>{if(b.parentNode)b.remove()};b.addEventListener('transitionend',rm,{once:true});b.classList.add('done');setTimeout(rm,1500);if(matchMedia('(prefers-reduced-motion: reduce)').matches)rm()}
+ return{sk,show,hide,busy,run,ready}})();
 let EP=0;const $=s=>document.querySelector(s),sleep=ms=>{const e=EP;return new Promise(r=>setTimeout(()=>{if(e===EP)r()},window.FF?0:ms))};
 function log(m){const l=$('#log'),d=document.createElement('div');d.innerHTML=m;l.appendChild(d);l.scrollTop=l.scrollHeight}
 const PIPS={1:[[8,8]],2:[[11,5],[5,11]],3:[[11,5],[8,8],[5,11]],4:[[5,5],[11,5],[5,11],[11,11]],5:[[5,5],[11,5],[8,8],[5,11],[11,11]],6:[[5,5],[5,8],[5,11],[11,5],[11,8],[11,11]]};
@@ -178,7 +195,9 @@ function showMenu(){$('#profile').hidden=true;$('#setup').hidden=true;$('#menu')
 function menuHeroes(){const p=[...HN].sort(()=>Math.random()-.5).slice(0,6);$('#mheroes').innerHTML=p.map((k,i)=>`<div class=mh style="animation-delay:${i*.25}s">${fig(k)}<div class=tg>${k}</div></div>`).join('');$('#mfoot').textContent=`Playing as ${PROF.name||'Player'} · local hot-seat game · ${HN.length} heroes`}
 function quick(){S.size=3;S.mode='elim';for(const t of 'AB')S.picks[t]=[...HN].sort(()=>Math.random()-.5).slice(0,3);buildSetup();$('#menu').hidden=true;start()}
 function toggleCalm(){const c=document.body.classList.toggle('calm');try{localStorage.setItem('calm',c?'1':'0')}catch(e){}$('#calmBtn').textContent='Reduced motion: '+(c?'on':'off')}
+const Grain={get(){try{return localStorage.getItem('grain')||'low'}catch(e){return 'low'}},set(v){try{localStorage.setItem('grain',v)}catch(e){}document.documentElement.dataset.grain=v;if(!$('#guide').hidden)openSettings()}};
 function openSettings(){$('#gdBody').innerHTML=`<h2>Settings</h2><h3>Sound</h3><p>Sound effects are generated in your browser.</p><div class=btns><button class="snd" onclick="SFX.toggle()">Sound: ${SFX.on()?'on':'off'}</button></div>
+<h3>Film grain</h3><p>A fine film texture over the whole game. It stands still when reduced motion is on.</p><div class=seg>${[['off','Off'],['low','Subtle'],['high','Strong']].map(([v,l])=>`<button class="${Grain.get()==v?'on':''}" onclick="Grain.set('${v}')">${l}</button>`).join('')}</div>
 <h3>Motion</h3><p>Turns off animations and transitions.</p><div class=btns><button id="calmBtn" onclick="toggleCalm()">Reduced motion: ${document.body.classList.contains('calm')?'on':'off'}</button></div>`;$('#guide').hidden=false}
 try{if(localStorage.getItem('calm')=='1')document.body.classList.add('calm')}catch(e){}
 function closeStage(){const e=$('#stage');if(!e.innerHTML)return;e.classList.add('out');setTimeout(()=>{if(e.classList.contains('out')){e.innerHTML='';e.classList.remove('out')}},250)}
@@ -301,4 +320,6 @@ function tagFa(root){const f=i=>{i.setAttribute('dir','auto');i.classList.toggle
 new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeType==1)tagFa(n);else if(n.nodeType==3&&AR.test(n.nodeValue)&&n.parentElement)n.parentElement.classList.add('fa')}))).observe(document.body,{childList:true,subtree:true});
 document.addEventListener('input',e=>{const t=e.target;if(t.matches&&t.matches('input,textarea'))t.classList.toggle('fa',AR.test(t.value))});
 buildSetup();menuHeroes();tagFa(document.body);
+/* the startup screen goes away once the menu is built and fonts have had a moment to arrive */
+Promise.race([document.fonts?document.fonts.ready:0,new Promise(r=>setTimeout(r,1200))]).then(()=>Load.ready());
 

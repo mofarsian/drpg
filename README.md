@@ -63,3 +63,18 @@ The workflows in `.github/workflows/`:
 - `function.yml` (optional) redeploys `verify-match` when it changes. Needs the secret `SUPABASE_ACCESS_TOKEN` and the variable `SUPABASE_PROJECT_REF`.
 
 Never commit your Supabase *secret* key. The URL and publishable key are public by design (every visitor's browser downloads them), so they are safe in `config.js` if you would rather commit them.
+
+## Loading states
+
+Everything that waits has visible feedback, built from a few helpers in `app/ui.js` (the `Load` object), so new features can reuse them:
+
+- `Load.run('Message', {sub:'detail', skel:'stage'}, asyncFn)`: shows a full-screen overlay only if the wait lasts longer than 180 ms (quick actions never flash it).
+- `Load.busy(button, true, 'Label…')` / `Load.busy(button, false)`: turns a button into a disabled "spinner + label" while its action runs.
+- `Load.sk.tiles(n)`, `Load.sk.form()`, `Load.sk.stage()`: shimmering placeholder blocks to drop into a panel while its data loads.
+- The startup screen lives in `index.html` and is removed by `Load.ready()`. It says "still loading" after 4 seconds and offers a Reload button if a game file fails to load.
+
+All animation stops when the device asks for reduced motion.
+
+## Film grain
+
+A fine black-and-white grain sits over the whole app (the `#grain` layer in `index.html`, styled at the end of `styles.css`). Players choose Off, Subtle (default) or Strong in Settings, and the choice is remembered. It never receives clicks, stands still when "Reduced motion" is on or the device asks for less motion, and is hidden when printing or when the device asks for higher contrast. To change the look, edit the opacity values or the noise settings in the `#grain::before` rule.

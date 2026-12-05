@@ -188,7 +188,7 @@ async function auInit(){if(AU.ready||window.MP_TRANSPORT||!SUPABASE_CONFIG.url)r
  const{data}=await d.auth.getSession();AU.user=data&&data.session?data.session.user:null;if(AU.user){auAdopt();cloudLoad()}
  d.auth.onAuthStateChange((_e,ses)=>{const id=AU.user&&AU.user.id,nu=ses?ses.user:null;AU.user=nu;if((nu&&nu.id)!=id){if(nu){auAdopt();cloudLoad()}if(!$('#mpjoin').hidden&&!MP.on)mpOpen();if(!$('#profile').hidden)drawProfile()}})}
 function auAdopt(){const n=auName();if(PROF.owner&&PROF.owner!==AU.user.id)return;PROF.account={type:'account',email:AU.user.email,token:null};if(n)PROF.name=n;try{saveProf()}catch(e){}if(S.pn.A[0]!==undefined&&n)S.pn.A[0]=n}
-async function mpOpen(){const b=$('#mpBody');MP.tr=mpTr();$('#mpjoin').hidden=false;
+async function mpOpen(){const b=$('#mpBody');MP.tr=mpTr();$('#mpjoin').hidden=false;if(MP.tr&&!AU.ready&&!window.MP_TRANSPORT)b.innerHTML=Load.sk.form();
  if(!MP.tr){b.innerHTML=`<p>Online play needs a free Supabase project. One-time setup:</p><p>1. Create a project at <b>supabase.com</b>.<br>2. Open the <b>SQL Editor</b>, paste this and run it:</p><pre>${SETUP_SQL}</pre><p>3. Project Settings → API Keys: copy the <b>Project URL</b> and the <b>publishable</b> key (never the secret key) into <code>SUPABASE_CONFIG</code> in <code>config.js</code> (next to index.html).<br>4. Recommended: deploy the <code>verify-match</code> function so stats are checked by the server (see README.md). 5. Optional: under Authentication → Providers → Email, turn off <b>Confirm email</b> so new accounts can play immediately.</p>`;return}
  try{await auInit()}catch(e){b.innerHTML=`<p style="color:var(--b)">Connection failed: ${esc(e.message)}</p>`;return}
  if(needLogin())return auForm();
@@ -198,7 +198,7 @@ function auForm(){const up=AU.mode=='up';$('#mpBody').innerHTML=`<p>Log in or cr
  ${up?'<input id="auUser" maxlength=16 autocomplete="username" placeholder="Username (shown to your opponent)" style="width:100%;margin-bottom:8px">':''}
  <input id="auPass" type="password" autocomplete="${up?'new':'current'}-password" placeholder="Password${up?' (6+ characters)':''}" style="width:100%;margin-bottom:12px" onkeydown="if(event.key=='Enter')auSubmit()">
  <div class=btns><button class="go" onclick="auSubmit()">${up?'Create account':'Log in'}</button></div><p id="mpErr" style="color:var(--b);margin-top:10px"></p>`}
-async function auSubmit(){const em=($('#auEmail').value||'').trim(),pw=$('#auPass').value||'',up=AU.mode=='up',un=up?($('#auUser').value||'').trim():'';
+async function auSubmit0(){const em=($('#auEmail').value||'').trim(),pw=$('#auPass').value||'',up=AU.mode=='up',un=up?($('#auUser').value||'').trim():'';
  if(!em||!pw)return mpErr('Enter your email and password');if(up&&un.length<2)return mpErr('Pick a username (2-16 characters)');if(up&&pw.length<6)return mpErr('Password needs at least 6 characters');
  try{mpErr(up?'Creating account…':'Logging in…');const d=await sbClient();
   if(up){const{data,error}=await d.auth.signUp({email:em,password:pw,options:{data:{username:un}}});if(error)return mpErr(error.message);
@@ -264,15 +264,21 @@ async function mpFlush(){if(MP.flushing)return;MP.flushing=true;
   catch(e){mpNetSet(navigator.onLine?'connecting':'offline');await new Promise(r=>setTimeout(r,1500))}}
  MP.flushing=false;mpNetDraw()}
 /* ---- rooms ---- */
-async function mpCreate(){if(needLogin())return mpOpen();try{mpErr('Creating…');let code,tries=0;do{code=mpCode();if(++tries>6)return mpErr('Could not find a free room code, try again')}while(await MP.tr.exists(code));
+async function mpCreate0(){if(needLogin())return mpOpen();try{mpErr('Creating…');let code,tries=0;do{code=mpCode();if(++tries>6)return mpErr('Could not find a free room code, try again')}while(await MP.tr.exists(code));
  if(!await MP.tr.claim(code,'A0',MP.id))return mpErr('Room code was just taken, try again');await mpEnter(code,'A0')}catch(e){mpErr('Connection failed: '+e.message)}}
-async function mpJoin(){if(needLogin())return mpOpen();const code=($('#mpc').value||'').trim().toUpperCase();if(code.length!=5)return mpErr('Enter the 5-letter room code');
+async function mpJoin0(){if(needLogin())return mpOpen();const code=($('#mpc').value||'').trim().toUpperCase();if(code.length!=5)return mpErr('Enter the 5-letter room code');
  try{mpErr('Joining…');if(!await MP.tr.exists(code))return mpErr('Room not found');let seat=null;for(const r of SEATPREF)if(await MP.tr.claim(code,r,MP.id)){seat=r;break}
   if(!seat)return mpErr('That room is full');await mpEnter(code,seat)}catch(e){mpErr('Connection failed: '+e.message)}}
-async function mpRejoin(){const sv=mpSaved();if(!sv)return;if(needLogin())return mpOpen();const old=MP.id;
+async function mpRejoin0(){const sv=mpSaved();if(!sv)return;if(needLogin())return mpOpen();const old=MP.id;
  try{mpErr('Rejoining…');MP.id=sv.id;MP.tr=mpTr();if(!await MP.tr.claim(sv.code,sv.seat,sv.id)){MP.id=old;mpUnsave();mpOpen();return mpErr('Your seat was taken or the room has closed.')}await mpEnter(sv.code,sv.seat,true)}
  catch(e){MP.id=old;MP.on=false;mpErr('Connection failed: '+e.message)}}
 const mpRejoinCard=()=>{const sv=mpSaved();return sv&&!MP.on?`<div class=card style="margin-bottom:14px">You were in room <b>${esc(sv.code)}</b> (Team ${sv.seat[0]}, seat ${+sv.seat[1]+1}${sv.started?', match in progress':''}).<div class=btns style="margin-top:8px"><button class="go" onclick="mpRejoin()">Rejoin</button><button onclick="mpForget()">Forget it</button></div></div>`:''};
+/* loading feedback: the pressed button shows a spinner, and a full-screen overlay appears if the wait is long */
+const _btn=sel=>document.querySelector('#mpBody '+sel);
+async function auSubmit(){const b=_btn('.btns button.go'),up=AU.mode=='up';Load.busy(b,true,up?'Creating account…':'Logging in…');try{await auSubmit0()}finally{Load.busy(b,false)}}
+async function mpCreate(){const b=_btn('[onclick="mpCreate()"]');Load.busy(b,true,'Creating room…');try{await Load.run('Opening your room…',{sub:'Connecting to the server'},mpCreate0)}finally{Load.busy(b,false)}}
+async function mpJoin(){const b=_btn('[onclick="mpJoin()"]');Load.busy(b,true,'Joining…');try{await Load.run('Joining the room…',{sub:'Connecting to the server'},mpJoin0)}finally{Load.busy(b,false)}}
+async function mpRejoin(){const b=_btn('[onclick="mpRejoin()"]');Load.busy(b,true,'Rejoining…');try{await Load.run('Rejoining your match…',{sub:'Connecting to the server'},mpRejoin0)}finally{Load.busy(b,false)}}
 function mpForget(){mpUnsave();mpOpen()}
 function mpProf(){const s=PROF.stats,hs=Object.entries(PROF.heroes).sort((a,b)=>b[1].played-a[1].played);return{avatar:PROF.avatar,tagline:PROF.tagline||'',played:s.played,wins:s.wins,kills:s.kills,deaths:s.deaths,assists:s.assists,mvps:s.mvps,op:PROF.online.played,ow:PROF.online.wins,fav:hs[0]?hs[0][0]:''}}
 async function mpEnter(code,seat,rejoin){
@@ -333,8 +339,8 @@ function mpProfile(c){const p=MP.pf[c],nm=nmOf(c),r=seatOf(c)||(MP.started&&G?((
  let h=`<div class=pfhead><div class=pfav>${p&&H[p.avatar]?sprite(p.avatar):''}</div><div><h1 style="margin:0">${esc(nm)}${c===MP.id?' (you)':''}</h1><div class=st>${esc((p&&p.tagline)||'')}</div><div class=st>${live?'● Connected':'○ Offline'}${r?' · Team '+esc(String(r)[0]):''}${c===MP.hostId?' · host':''}</div></div></div>`;
  if(p){const kd=(p.deaths?p.kills/p.deaths:p.kills).toFixed(2);h+=`<div class=ptiles style="margin-top:12px">${tile('Matches',p.played)}${tile('Wins',p.wins)}${tile('Win rate',p.played?Math.round(100*p.wins/p.played)+'%':'-')}${tile('K/D',kd)}${tile('Assists',p.assists)}${tile('MVPs',p.mvps)}${tile('Online matches',p.op)}${tile('Online wins',p.ow)}${tile('Favourite hero',esc(p.fav||'-'))}</div>`}
  else h+='<p class=st>No profile details were shared by this player.</p>';
- h+='<div id="mpProfVer" class=st style="margin-top:10px"></div>';$('#mpProfBody').innerHTML=h;$('#mpprof').hidden=false;
- if(MP.uidOf[c]&&!window.MP_TRANSPORT)statsOf(MP.uidOf[c]).then(s=>{const e=$('#mpProfVer');if(e)e.innerHTML=s?`<b>Verified online record</b><div class=ptiles style="margin-top:8px">${vTiles(s)}</div>`:'No verified online matches yet. The numbers above are self-reported.'},()=>{})}
+ h+='<div id="mpProfVer" class=st style="margin-top:10px">'+(MP.uidOf[c]&&!window.MP_TRANSPORT?Load.sk.tiles(3):'')+'</div>';$('#mpProfBody').innerHTML=h;$('#mpprof').hidden=false;
+ if(MP.uidOf[c]&&!window.MP_TRANSPORT)statsOf(MP.uidOf[c]).then(s=>{const e=$('#mpProfVer');if(e)e.innerHTML=s?`<b>Verified online record</b><div class=ptiles style="margin-top:8px">${vTiles(s)}</div>`:'No verified online matches yet. The numbers above are self-reported.'},()=>{const e=$('#mpProfVer');if(e)e.textContent='Could not load the verified record right now.'})}
 function mpProfileUnit(id){const u=G&&G.units[id];const c=u&&ctlU(u);if(c)mpProfile(c)}
 const mpPlayers=t=>{const out=[];if(!G)return out;for(const u of G.units){if(u.minion||u.team!==t)continue;const c=MP.ctl[u.id];if(c&&!out.includes(c))out.push(c)}return out};
 /* ---- turn timer: if the player whose turn it is does nothing, a shared 'to' message skips the turn on every client ---- */
@@ -364,14 +370,14 @@ async function mpVerify(){const code=MP.code;if(window.MP_TRANSPORT||!SUPABASE_C
    MP.vstate='rejected';MP.verr=(r.data&&r.data.error)||'';break}}
  catch(e){MP.vstate='unavailable'}
  if(MP.vstate=='verified')VS.own=null;mpBars();if(!$('#profile').hidden)drawProfile()}
-const vsText=()=>({checking:'… verifying the result',verified:'✔ Result verified by the server',rejected:'⚠ Result could not be verified'+(MP.verr?' ('+esc(MP.verr)+')':''),error:'⚠ Verification failed, try again later',unavailable:'Result not verified (verification is not set up on this server)'}[MP.vstate]||'');
+const vsText=()=>({checking:'<span class=spin></span> Verifying the result…',verified:'✔ Result verified by the server',rejected:'⚠ Result could not be verified'+(MP.verr?' ('+esc(MP.verr)+')':''),error:'⚠ Verification failed, try again later',unavailable:'Result not verified (verification is not set up on this server)'}[MP.vstate]||'');
 const VS={own:null,busy:false};
 async function statsOf(uid){const d=await sbClient(),r=await d.from('drpg_stats').select('*').eq('user_id',uid).maybeSingle();return r.data||null}
 const vTiles=s=>{const t=(l,v)=>`<div class=pt><b>${v}</b><span>${l}</span></div>`;return t('Verified matches',s.played)+t('Verified wins',s.wins)+t('Win rate',s.played?Math.round(100*s.wins/s.played)+'%':'-')+t('K/D',(s.deaths?s.kills/s.deaths:s.kills).toFixed(2))+t('MVPs',s.mvps)+t('Assists',s.assists)}
 /* profile page: your own verified record, loaded from the database */
 function verifiedBlock(){if(window.MP_TRANSPORT||!SUPABASE_CONFIG.url||!AU.user)return'';
  if(VS.own===null&&!VS.busy){VS.busy=true;statsOf(AU.user.id).then(s=>{VS.own=s||false},()=>{VS.own=false}).then(()=>{VS.busy=false;if(!$('#profile').hidden)drawProfile()})}
- return`<h3>Verified online record</h3>`+(VS.own?`<div class=ptiles>${vTiles(VS.own)}</div><div class=st style="margin-top:6px">Counted by the server from replayed matches, so it cannot be edited.</div>`:VS.own===false?'<div class=st>No verified online matches yet. Play an online match and it will appear here.</div>':'<div class=st>Loading…</div>')}
+ return`<h3>Verified online record</h3>`+(VS.own?`<div class=ptiles>${vTiles(VS.own)}</div><div class=st style="margin-top:6px">Counted by the server from replayed matches, so it cannot be edited.</div>`:VS.own===false?'<div class=st>No verified online matches yet. Play an online match and it will appear here.</div>':Load.sk.tiles(6))}
 function mpTakeover(){const u=G&&G.cur;if(!u||!MP.started)return;mpSend({t:'ctl',unit:u.minion?u.owner:u.id,to:MP.id})}
 function mpGo(){if(!MP.on)return start();$('#err').textContent='';
  if(!MP.host){const v=!MP.rd[MP.id];MP.rd[MP.id]=v;mpSend({t:'ready',v});buildSetup();return}
@@ -388,15 +394,15 @@ if(MP.hist&&!MP.rejoin){mpClose();ORIG.showMenu();notice('Match in progress','Th
  for(const q of 'AB'){S.picks[q]=n[q].picks.slice();S.pn[q]=n[q].pn.slice();S.king[q]=n[q].king}
  MP.ctl={};for(let i=0;i<sz;i++){MP.ctl[i]=n.ctl['A'+i];MP.ctl[sz+i]=n.ctl['B'+i]}
  MP.limit=n.cfg.ttl||0;MP.seed=m.seed;MP.afk={};MP.rx={ctl:MP.ctl,hostId:MP.hostId,limit:MP.limit,afk:MP.afk,lastTs:m._ts||0};
- if(MP.hist&&MP.rejoin){MP.ff=true;window.FF=true}
+ if(MP.hist&&MP.rejoin){MP.ff=true;window.FF=true;Load.show('Restoring your match…',{sub:'Replaying the moves so far',skel:'stage',delay:0})}
  MP.started=true;mpSave();$('#setup').hidden=false;buildSetup();for(const q of 'AB')$('#name'+q).value=n[q].name;
- seedRng(m.seed);MP.hostStart=0;start();mpBars()}
+ seedRng(m.seed);MP.hostStart=0;if(!MP.ff)Load.show('Starting the match…',{delay:150});Promise.resolve(start()).finally(()=>{if(!window.FF)Load.hide()});mpBars()}
 /* gate the in-game inputs: only the player who controls the hero whose turn it is may act. A move is only sent here; it is applied
    (by everyone, including the sender) when it comes back through the room log, which keeps the order identical everywhere. */
 function mpAct(f,a){if(!MP.on||!MP.started)return ORIG[f](...a);const u=G&&G.cur;if(!u||G.busy||ctlU(u)!==MP.id||winner()||MP.ended||MP.ff||MP.pend)return;
  if(f=='clickCard'&&!G.sel)return;MP.pend=true;MP.pendAt=Date.now();mpSend({t:'act',f,a,k:G.tick})}
 pick=i=>mpAct('pick',[i]);clickCard=id=>mpAct('clickCard',[id]);upg=i=>mpAct('upg',[i]);
-function mpFFcheck(){if(!MP.ff||MP.hist||!G||G.busy)return;MP.ff=false;window.FF=false;try{$('#notice').hidden=true;closeStage()}catch(e){}render();mpBars()}
+function mpFFcheck(){if(!MP.ff||MP.hist||!G||G.busy)return;MP.ff=false;window.FF=false;Load.hide();try{$('#notice').hidden=true;closeStage()}catch(e){}render();mpBars()}
 setInterval(()=>{if(!MP.on||!MP.started||!G)return;if(MP.pend&&Date.now()-MP.pendAt>10000)MP.pend=false;mpTurnWatch();
  const m=MP.q[0];if(!m){mpFFcheck();return}
  /* whether a move applies, waits or is dropped is decided by ruleStep in engine.js (the server replay uses the same function) */
@@ -425,5 +431,5 @@ buildSetup=function(){if(!MP.on||MP.started)return ORIG.buildSetup();
  $('#slots').oninput=mpSync;$('#goal').oninput=$('#xp').oninput=mpSync;$('#ttl').onchange=mpSync;mpSync()};
 showMenu=function(){if(MP.on&&!MP.started)mpClose();ORIG.showMenu()};
 leave=function(){if(MP.on)mpClose();ORIG.leave()};
-function mpClose(){if(MP.bus){try{mpSend({t:'leave'});if(MP.seat)MP.tr.release(MP.code,MP.seat,true);setTimeout(()=>{try{MP.bus&&MP.bus.close()}catch(e){}},1500)}catch(e){}}mpUnsave();window.FF=false;Object.assign(MP,{on:false,started:false,team:null,seat:null,seats:{},nm:{},rd:{},ctl:{},q:[],ended:true,sent:'',okey:'',ff:false,hist:false,uidOf:{},ver:{},vstate:''});$('#mpbar').hidden=true;$('#mpgbar').hidden=true;$('#panel').classList.remove('wait');const g=$('#goBtn');if(g){g.onclick=()=>start();g.textContent='Start game';g.disabled=false}}
+function mpClose(){if(MP.bus){try{mpSend({t:'leave'});if(MP.seat)MP.tr.release(MP.code,MP.seat,true);setTimeout(()=>{try{MP.bus&&MP.bus.close()}catch(e){}},1500)}catch(e){}}mpUnsave();window.FF=false;Load.hide();Object.assign(MP,{on:false,started:false,team:null,seat:null,seats:{},nm:{},rd:{},ctl:{},q:[],ended:true,sent:'',okey:'',ff:false,hist:false,uidOf:{},ver:{},vstate:''});$('#mpbar').hidden=true;$('#mpgbar').hidden=true;$('#panel').classList.remove('wait');const g=$('#goBtn');if(g){g.onclick=()=>start();g.textContent='Start game';g.disabled=false}}
 if(SUPABASE_CONFIG.url&&SUPABASE_CONFIG.anonKey&&!window.MP_TRANSPORT)auInit().then(()=>{const sv=mpSaved();if(sv&&sv.started&&!MP.on)mpOpen()}).catch(()=>{});
