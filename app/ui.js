@@ -105,7 +105,6 @@ const DICEWORD = {
     6: 'six',
 };
 let ROLL = null;
-let SHOWHELP = false;
 function dieHtml(v, red = false, delay = 0) {
     return v < 1 || v > 6
         ? `<span class=d>${v}</span>`
@@ -212,6 +211,7 @@ function onSpawn(m, o) {
     w.innerHTML = `<div class="sp ${o.team}" data-id="${m.id}" onclick="clickCard(${m.id})"><div class=tg>Skeleton</div><div class=sb><i></i></div>${fig('Skeleton')}<div class="refl" aria-hidden="true">${fig('Skeleton')}</div><div class=stx></div></div>`;
     $('#arena').appendChild(w);
     layoutStage();
+    updateStage();
 }
 function openGuide() {
     $('#gdBody').innerHTML = `<h2>Player guide</h2>
@@ -281,6 +281,10 @@ const SPRITES = {
     Priest: { u: 'heroes/priest.png', w: 40, h: 48 },
     Monk: { u: 'heroes/monk.png', w: 40, h: 48 },
     Gambler: { u: 'heroes/gambler.png', w: 40, h: 48 },
+    Rogue: { u: 'heroes/rogue.png', w: 40, h: 48 },
+    Berserker: { u: 'heroes/berserker.png', w: 40, h: 48 },
+    Archer: { u: 'heroes/archer.png', w: 40, h: 48 },
+    Bard: { u: 'heroes/drunk.png', w: 40, h: 48 },
 };
 /* status badges: the small icons in the top-right corner of each model. The name is the tooltip/accessible label. */
 const STATUS_ICON = {
@@ -394,6 +398,22 @@ function teamLine(t) {
     const us = game.units.filter((u) => u.team == t && !u.gone);
     return [...us.filter((u) => u.minion), ...us.filter((u) => !u.minion)];
 }
+let LAYOUT_RAF = 0;
+let LAST_SCORE = '', LAST_PB = '', LAST_SB = '';
+const STATUS_CACHE = new WeakMap();
+function setCls(el, cls, on) {
+    if (el.classList.contains(cls) !== on)
+        el.classList.toggle(cls, on);
+}
+function queueLayout() {
+    if (LAYOUT_RAF || !game || $('#game').hidden)
+        return;
+    LAYOUT_RAF = requestAnimationFrame(() => {
+        LAYOUT_RAF = 0;
+        if (game && !$('#game').hidden)
+            layoutStage();
+    });
+}
 function layoutStage() {
     const a = $('#arena');
     if (!game || !game.lay || !a || !a.querySelector('svg.bg'))
@@ -405,7 +425,9 @@ function layoutStage() {
         : two
             ? Math.max(230, Math.min(300, W * 0.34))
             : Math.max(260, Math.min(460, W * 0.6))), k = Math.min(1, Math.max(0.62, W / 760));
-    a.style.height = H + 'px';
+    const hs = H + 'px';
+    if (a.style.height !== hs)
+        a.style.height = hs;
     a.classList.toggle('narrow', narrow);
     L.k = k;
     L.ctr = {};
@@ -473,10 +495,9 @@ function layoutStage() {
         w.style.setProperty('--k', String(dk));
         w.style.zIndex = String(Math.round(y));
         const s = w.firstElementChild;
-        s.classList.toggle('l', x < W / 2);
-        s.classList.toggle('r', x >= W / 2);
+        setCls(s, 'l', x < W / 2);
+        setCls(s, 'r', x >= W / 2);
     }
-    updateStage();
 }
 function sceneHtml() {
     return `<div class="scene" aria-hidden="true">
@@ -486,7 +507,7 @@ function sceneHtml() {
   <div class="fog"></div></div>
  <div class="tilt top"></div><div class="tilt bot"></div><div class="fg"></div>
  <div class="rock l"></div><div class="rock r"></div>
- <canvas class="motes" width="480" height="270"></canvas><div class="vignette"></div>
+ <canvas class="motes" width="320" height="180"></canvas><div class="vignette"></div>
 </div>`;
 }
 let MOTES = 0;
@@ -495,48 +516,65 @@ function startMotes(cv) {
         return;
     cancelAnimationFrame(MOTES);
     MOTES = 0;
-    const x = cv.getContext('2d'), W = cv.width, H = cv.height, still = matchMedia('(prefers-reduced-motion:reduce)').matches ||
-        document.body.classList.contains('calm'), M = Array.from({ length: 44 }, () => ({
+    const x = cv.getContext('2d');
+    if (!x)
+        return;
+    const W = cv.width, H = cv.height, still = matchMedia('(prefers-reduced-motion:reduce)').matches ||
+        document.body.classList.contains('calm'), M = Array.from({ length: 26 }, () => ({
         x: Math.random() * W,
         y: Math.random() * H,
         v: 0.06 + Math.random() * 0.18,
         p: Math.random() * 6,
     }));
-    const tick = (ms) => {
-        if (!cv.isConnected) {
-            MOTES = 0;
-            return;
-        }
+    const draw = (ms, move) => {
         x.clearRect(0, 0, W, H);
-        M.forEach((m) => {
-            if (!still) {
+        x.fillStyle = '#ffe9b0';
+        for (const m of M) {
+            if (move) {
                 m.x = (m.x + m.v) % W;
                 m.y -= m.v * 0.28;
                 if (m.y < 0)
                     m.y = H;
             }
             x.globalAlpha = still ? 0.3 : 0.2 + 0.35 * Math.sin(ms / 720 + m.p);
-            x.fillStyle = '#ffe9b0';
-            const s = m.v > 0.2 ? 2 : 1;
-            x.fillRect(m.x | 0, m.y | 0, s, s);
-        });
+            x.fillRect(m.x | 0, m.y | 0, m.v > 0.2 ? 2 : 1, m.v > 0.2 ? 2 : 1);
+        }
+    };
+    if (still) {
+        draw(0, false);
+        return;
+    }
+    let last = 0;
+    const tick = (ms) => {
+        if (!cv.isConnected) {
+            MOTES = 0;
+            return;
+        }
         MOTES = requestAnimationFrame(tick);
+        if (ms - last < 32)
+            return;
+        last = ms;
+        draw(ms, true);
     };
     MOTES = requestAnimationFrame(tick);
 }
 function buildStage() {
     const sp = (u) => `<div class="cell" data-cid="${u.id}"><div class="sp ${u.team}" data-id="${u.id}" onclick="clickCard(${u.id})"><div class=tg>${u.hero}</div><div class=sb><i></i></div>${fig(u.hero)}<div class="refl" aria-hidden="true">${fig(u.hero)}</div><div class=stx></div></div></div>`;
+    LAST_SCORE = '';
+    LAST_PB = '';
+    LAST_SB = '';
+    resetVitals();
     planLayout();
     $('#arena').innerHTML =
         sceneHtml() +
             '<svg class="bg"></svg><svg class="gnd"></svg><div class=bn></div>' +
             game.units.map(sp).join('');
     layoutStage();
+    updateStage();
     startMotes($('#arena').querySelector('.motes'));
 }
 window.addEventListener('resize', () => {
-    if (game && !$('#game').hidden)
-        layoutStage();
+    queueLayout();
 });
 const spr = (u) => document.querySelector(`#arena .sp[data-id="${u.id}"]`);
 function anim(e, c) {
@@ -583,25 +621,26 @@ function updateStage() {
     if (!$('#arena .sp'))
         return;
     const w = winner();
-    game.units.forEach((u) => {
+    let layoutDirty = false;
+    for (const u of game.units) {
         const e = spr(u);
         if (u.gone) {
             if (e) {
                 e.closest('.cell').remove();
-                layoutStage();
-                return;
+                layoutDirty = true;
             }
-            return;
+            continue;
         }
         if (!e)
-            return;
+            continue;
         const tg = game.sel &&
             !game.busy &&
             game.cur &&
             targetsOf(game.sel, game.cur).includes(u) &&
             !(game.pk || []).includes(u);
-        e.classList.toggle('dead', !u.alive);
-        e.classList.toggle('inv', u.moon > 0);
+        const active = game.cur === u && !game.busy && !w;
+        setCls(e, 'dead', !u.alive);
+        setCls(e, 'inv', u.moon > 0);
         {
             const cw = (game.mode == 'king' && u.king) || (game.mode == 'crown' && game.crown === u.id);
             let c = e.querySelector('.crwn');
@@ -614,21 +653,33 @@ function updateStage() {
             else if (!cw && c)
                 c.remove();
         }
-        e.classList.toggle('act', game.cur === u && !game.busy && !w);
-        e.classList.toggle('tgt', !!tg);
+        setCls(e, 'act', active);
+        setCls(e, 'tgt', !!tg);
         {
             const gs = $(`#arena .gs[data-s="${u.id}"]`);
             if (gs) {
-                gs.classList.toggle('act', game.cur === u && !game.busy && !w);
-                gs.classList.toggle('tgt', !!tg);
-                gs.classList.toggle('dead', !u.alive);
+                setCls(gs, 'act', active);
+                setCls(gs, 'tgt', !!tg);
+                setCls(gs, 'dead', !u.alive);
             }
         }
-        e.querySelector('.sb i').style.width = (100 * u.hp) / u.maxhp + '%';
+        const sb = e.querySelector('.sb i');
+        if (sb) {
+            const bw = (100 * u.hp) / u.maxhp + '%';
+            if (sb.style.width !== bw)
+                sb.style.width = bw;
+        }
         const sx = e.querySelector('.stx');
-        if (sx)
-            sx.innerHTML = statusHtml(u);
-    });
+        if (sx) {
+            const sh = statusHtml(u);
+            if (STATUS_CACHE.get(sx) !== sh) {
+                sx.innerHTML = sh;
+                STATUS_CACHE.set(sx, sh);
+            }
+        }
+    }
+    if (layoutDirty)
+        queueLayout();
 }
 function notice(title, text, ms = 1900) {
     if (window.FF)
@@ -863,9 +914,17 @@ function menuOpen(k) {
 }
 function leave() {
     screenEpoch++;
-    SHOWHELP = false;
     ROLL = null;
     CHAT = [];
+    LAST_SCORE = '';
+    LAST_PB = '';
+    LAST_SB = '';
+    resetVitals();
+    updateStateBox('');
+    if (LAYOUT_RAF) {
+        cancelAnimationFrame(LAYOUT_RAF);
+        LAYOUT_RAF = 0;
+    }
     topImg('btnMenu', false);
     ['#guide', '#tree', '#picker', '#notice', '#ovWin', '#ovMenu'].forEach((x) => {
         const e = document.querySelector(x);
@@ -1226,19 +1285,16 @@ function showMenu() {
     $('#setup').hidden = true;
     $('#menu').hidden = false;
     menuUser();
-    menuFocus();
     scrollTo(0, 0);
 }
 /* the account chip on the main menu: avatar, name, and a log in / log out icon */
 function menuUser() {
-    const nm = $('#mmName'), av = $('#mmAva'), out = $('#mmOut');
-    if (!nm)
+    const chip = document.querySelector('#mmChip');
+    if (!chip)
         return;
-    const signed = typeof auth !== 'undefined' && !!auth.user;
-    nm.textContent = profile.name || 'Guest';
-    av.innerHTML = fig(HEROES[profile.avatar] ? profile.avatar : HERO_NAMES[0]);
-    out.title = out.ariaLabel = signed ? 'Log out' : 'Log in';
-    $('#mmChip').ariaLabel = 'Open your profile (' + (profile.name || 'Guest') + ')';
+    const signed = typeof auth !== 'undefined' && !!auth.user, nm = profile.name || 'Guest';
+    chip.title = 'Profile — ' + nm + (signed ? '' : ' (not signed in)');
+    chip.ariaLabel = 'Open your profile (' + nm + ')';
 }
 function menuAccount() {
     if (typeof auth !== 'undefined' && auth.user) {
@@ -1249,18 +1305,10 @@ function menuAccount() {
         mpOpen();
     }
 }
-/* the first entry is focused when the menu shows (mouse and keyboard devices), arrow keys move through the entries */
-function menuFocus() {
-    if (!matchMedia('(hover:hover)').matches)
-        return;
-    const b = document.querySelector('#menu .mm-item');
-    if (b)
-        b.focus({ preventScroll: true });
-}
 document.addEventListener('click', (e) => {
     const t = e.target;
     const u = t.closest && t.closest('#mmUser');
-    if (u && !t.closest('#mmOut'))
+    if (u)
         showProfile();
 });
 document.addEventListener('keydown', (e) => {
@@ -1417,14 +1465,10 @@ function board() {
 }
 function setPanel(html, key) {
     const p = document.querySelector('#panel');
-    if (!p)
+    if (!p || p.dataset.key === key)
         return;
     p.innerHTML = html;
-    p.dataset.key = key || '';
-}
-function toggleHelp() {
-    SHOWHELP = !SHOWHELP;
-    render();
+    p.dataset.key = key;
 }
 function scoreVal(T) {
     const us = game.units.filter((u) => u.team == T && !u.minion);
@@ -1570,64 +1614,177 @@ function barUnitHtml(cls, title, w, kind, track, fill, pct, anchorRight, capSide
         : `<rect x="0" y="0" width="${cw.toFixed(2)}" height="32"/>`, d = barPath(kind, w);
     return `<div class="bar-unit ${cls}" title="${esc(title)}"><svg viewBox="0 0 ${w} 32" preserveAspectRatio="none" aria-hidden="true"><defs><clipPath id="${id}">${rect}</clipPath></defs><path d="${d}" fill="${track}"/><path d="${d}" fill="${fill}" clip-path="url(#${id})"/></svg><span class="bar-cap cap-${capSide}"><b>${capVal}</b></span></div>`;
 }
-function pbBars(u) {
-    const maxhp = Math.max(1, u.maxhp), hp = Math.max(0, u.hp), sh = Math.max(0, u.shield || 0), maxsh = Math.max(0, HEROES[u.hero].sh || 0), maxmp = Math.max(1, u.maxmp), mp = Math.max(0, u.mp), hpP = (100 * hp) / maxhp, shP = maxsh ? (100 * sh) / maxsh : 0, mpP = (100 * mp) / maxmp, shield = maxsh > 0, tip = (t, v, m) => esc(t + ' ' + v + '/' + m);
-    let h = '';
-    if (shield)
-        h += barUnitHtml('shield', tip('Shield', sh, maxsh), 107, 'left', '#7C5F00', '#FFC300', shP, true, 'left', sh);
-    if (shield)
-        h += barUnitHtml('hp', tip('HP', hp, maxhp), 132, 'rect', '#662B2B', '#F24956', hpP, true, 'left', maxhp);
+let VITAL_LAST = {};
+let VITAL_GHOST = {};
+let VITAL_UNIT = -1;
+function resetVitals() {
+    VITAL_LAST = {};
+    VITAL_GHOST = {};
+    VITAL_UNIT = -1;
+}
+const noLost = () => ({ hp: 0, mp: 0, sh: 0 });
+function trackVitals(u) {
+    if (!game)
+        return;
+    let changedU = false;
+    for (const x of game.units) {
+        const cur = { hp: x.hp, mp: x.mp, sh: x.shield || 0 };
+        const old = VITAL_LAST[x.id];
+        if (!old) {
+            VITAL_LAST[x.id] = cur;
+            continue;
+        }
+        if (old.hp === cur.hp && old.mp === cur.mp && old.sh === cur.sh)
+            continue;
+        const isCur = x === u;
+        if (!isCur) {
+            VITAL_GHOST[x.id] = noLost();
+        }
+        else {
+            const g = VITAL_GHOST[x.id] || noLost();
+            if (old.hp > cur.hp)
+                g.hp = (old.hp - cur.hp) / Math.max(1, x.maxhp);
+            else if (old.hp < cur.hp)
+                g.hp = 0;
+            if (old.mp > cur.mp)
+                g.mp = (old.mp - cur.mp) / Math.max(1, x.maxmp);
+            else if (old.mp < cur.mp)
+                g.mp = 0;
+            const maxsh = Math.max(0, HEROES[x.hero].sh || 0);
+            if (maxsh > 0) {
+                if (old.sh > cur.sh)
+                    g.sh = (old.sh - cur.sh) / maxsh;
+                else if (old.sh < cur.sh)
+                    g.sh = 0;
+            }
+            else
+                g.sh = 0;
+            VITAL_GHOST[x.id] = g;
+            changedU = true;
+        }
+        VITAL_LAST[x.id] = cur;
+    }
+    if (VITAL_UNIT !== u.id) {
+        VITAL_UNIT = u.id;
+        if (!changedU)
+            VITAL_GHOST[u.id] = noLost();
+    }
+}
+const pctStr = (n) => (Math.round(Math.max(0, Math.min(1, n)) * 1000) / 10).toString();
+function vitalRing(kind, frac, lost) {
+    const cur = pctStr(frac), old = pctStr(frac + Math.max(0, lost)), drain = parseFloat(old) > parseFloat(cur) + 0.05, d = kind === 'hp' ? 'M12.5 0 A37.5 37.5 0 0 0 87.5 0' : 'M12.5 100 A37.5 37.5 0 0 1 87.5 100';
+    return (`<path class="v-tr v-${kind}" d="${d}" pathLength="100"/>` +
+        (drain
+            ? `<path class="v-gh v-${kind}" d="${d}" pathLength="100" style="stroke-dasharray:${old} 100"/>`
+            : '') +
+        `<path class="v-val v-${kind}${drain ? ' drain' : ''}" d="${d}" pathLength="100" style="stroke-dasharray:${cur} 100;--old:${old};--cur:${cur}"/>`);
+}
+function vitalShield(frac, lost) {
+    const cur = pctStr(frac), old = pctStr(frac + Math.max(0, lost)), drain = parseFloat(old) > parseFloat(cur) + 0.05, d = 'M37.5 0 A12.5 12.5 0 0 0 62.5 0';
+    return (`<path class="v-tr v-sh" d="${d}" pathLength="100"/>` +
+        (drain
+            ? `<path class="v-gh v-sh" d="${d}" pathLength="100" style="stroke-dasharray:${old} 100"/>`
+            : '') +
+        `<path class="v-val v-sh${drain ? ' drain' : ''}" d="${d}" pathLength="100" style="stroke-dasharray:${cur} 100;--old:${old};--cur:${cur}"/>`);
+}
+function vitalsSvg(u) {
+    const g = VITAL_GHOST[u.id] || noLost(), maxhp = Math.max(1, u.maxhp), hp = Math.max(0, u.hp), maxmp = Math.max(1, u.maxmp), mp = Math.max(0, u.mp), maxsh = Math.max(0, HEROES[u.hero].sh || 0), sh = Math.max(0, u.shield || 0), parts = [
+        `HP ${hp} of ${maxhp}`,
+        ...(maxsh > 0 ? [`shield ${sh} of ${maxsh}`] : []),
+        `MP ${mp} of ${maxmp}`,
+    ];
+    return `<div class="pb-vitals" role="img" aria-label="${esc(parts.join(', '))}"><svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${vitalRing('hp', hp / maxhp, g.hp)}${maxsh > 0 ? vitalShield(sh / maxsh, g.sh) : ''}${vitalRing('mp', mp / maxmp, g.mp)}<circle class="v-badge v-hp-b" cx="50" cy="36" r="11"/><circle class="v-badge v-mp-b" cx="50" cy="62" r="11"/><text class="v-num v-hp-n" x="50" y="42">${hp}</text>${maxsh > 0 ? `<text class="v-num v-sh-n" x="50" y="21">${sh}</text>` : ''}<text class="v-num v-mp-n" x="50" y="68">${mp}</text></svg></div>`;
+}
+function stateText(u) {
+    if (game.busy)
+        return 'Rolling the dice';
+    if (game.sel)
+        return 'Choose your target';
+    if (typeof online !== 'undefined' && online.on && online.started) {
+        if (online.ff)
+            return 'Restoring match…';
+        const ctrl = online.ctl[u.minion ? u.owner : u.id];
+        if (ctrl !== online.id) {
+            const mine = game.units.filter((x) => !x.minion && online.ctl[x.id] === online.id);
+            if (mine.length && mine.every((x) => !x.alive)) {
+                const rev = Math.max(...mine.map((x) => x.rev || 0));
+                if (rev > 0)
+                    return `Respawn in ${rev} turn${rev === 1 ? '' : 's'}`;
+            }
+            return 'Waiting for your turn';
+        }
+    }
+    if (!u.alive) {
+        if (u.rev > 0)
+            return `Respawn in ${u.rev} turn${u.rev === 1 ? '' : 's'}`;
+        if (u.perm)
+            return 'Eliminated';
+        return 'Respawning…';
+    }
+    if (u.moon > 0)
+        return 'Hidden by the dark moon';
+    if (u.stun > 0)
+        return 'Stunned';
+    return "It's your turn";
+}
+function updateStateBox(text) {
+    const box = document.querySelector('#stateBox'), el = document.querySelector('#stateText');
+    if (!box || !el)
+        return;
+    if (text) {
+        if (el.textContent !== text)
+            el.textContent = text;
+        box.hidden = false;
+    }
     else
-        h += barUnitHtml('hp', tip('HP', hp, maxhp), 239, 'left', '#662B2B', '#F24956', hpP, true, 'left', maxhp);
-    h +=
-        `<div class="bar-gap" aria-hidden="true"></div>` +
-            barUnitHtml('mp', tip('MP', mp, maxmp), 237, 'right', '#064D53', '#00A6B5', mpP, false, 'right', mp);
-    return `<div class="pb-bars${shield ? '' : ' no-shield'}" role="group" aria-label="Health, shield and mana">${h}</div>`;
+        box.hidden = true;
 }
 function playerBarHtml(u) {
+    trackVitals(u);
     const st = statusHtml(u), tag = stateTag(u), upg = u.pts
         ? `<span class=pb-upg title="${u.pts} upgrade point${u.pts > 1 ? 's' : ''} available" aria-label="Upgrade available"><img src="icons/upg.svg" alt=""></span>`
         : '';
-    return `<div class=pb-panel><button class=pb-avatar onclick="openTree('${u.hero}',game.units[${u.id}])" aria-label="Open ${esc(u.hero)} skill tree" title="Skill tree${u.pts ? ' — ' + u.pts + ' upgrade point' + (u.pts > 1 ? 's' : '') : ''}">${fig(u.hero)}</button><div class=pb-info><div class=pb-name>${esc(u.hero)}${tag ? ` <span class=pb-tag>${esc(tag)}</span>` : ''}</div><div class=pb-player>${esc(u.pname)}</div></div><div class="stx pb-status">${upg}${st}</div></div>${pbBars(u)}`;
+    return `<div class=pb-panel><button class=pb-avatar onclick="openTree('${u.hero}',game.units[${u.id}])" aria-label="Open ${esc(u.hero)} skill tree" title="Skill tree${u.pts ? ' — ' + u.pts + ' upgrade point' + (u.pts > 1 ? 's' : '') : ''}">${fig(u.hero)}</button>${vitalsSvg(u)}<div class=pb-info><div class=pb-name>${esc(u.hero)}${tag ? ` <span class=pb-tag>${esc(tag)}</span>` : ''}</div><div class=pb-player>${esc(u.pname)}</div></div><div class="stx pb-status">${upg}${st}</div></div>`;
 }
 function actionPanelHtml(u) {
-    const list = actionsOf(u), dis = (a) => u.mp < a.c || a.dis || (a.t != 'none' && !targetsOf(a, u).length), skills = HEROES[u.hero].s || [];
+    const list = actionsOf(u), dis = (a) => u.mp < a.c || a.dis || (a.t != 'none' && !targetsOf(a, u).length), skills = HEROES[u.hero].s || [], passive = HEROES[u.hero].p;
+    const capPath = 'M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z';
+    const capL = `<svg class="btn-cap l" viewBox="0 0 32 64" aria-hidden="true"><path d="${capPath}" fill="currentColor"/></svg>`;
+    const capR = `<svg class="btn-cap r" viewBox="0 0 32 64" aria-hidden="true"><path d="${capPath}" fill="currentColor"/></svg>`;
     const btns = list
         .map((a, i) => {
-        const si = i - 1, isSkill = i > 0 && si < skills.length, lvl = isSkill ? u.sl[si] || 0 : 0, canUp = isSkill && u.pts > 0 && lvl < 3, disp = isSkill ? a.n.replace(/\s+Lv\d+$/, '') : a.n, raw = i === 0 ? 'Normal\nAttack' : disp === 'Skip Turn' ? 'Skip\nTurn' : disp, html = raw.split('\n').map(esc).join('<br>'), rom = ['', 'I', 'II', 'III'][lvl] || '', click = canUp ? `upg(${si})` : `pick(${i})`, off = !canUp && dis(a);
-        return `<button class="act-btn${game.sel == a && !canUp ? ' on' : ''}${canUp ? ' upg' : ''}" onclick="${click}" ${off ? 'disabled' : ''} title="${canUp ? esc('Upgrade ' + a.n + ' — tap to spend 1 upgrade point') : ''}">${lvl ? `<span class=lvl>${rom}</span>` : ''}<span class=abn>${html}</span>${a.c ? `<span class=abmp>${a.c} MP</span>` : ''}${SHOWHELP && a.d ? `<span class=abdesc>${esc(a.d)}</span>` : ''}</button>`;
+        const si = i - 1, isSkill = i > 0 && si < skills.length, isSkip = a.n === 'Skip Turn', lvl = isSkill ? u.sl[si] || 0 : 0, canUp = isSkill && u.pts > 0 && lvl < 3, disp = isSkill ? a.n.replace(/\s+Lv\d+$/, '') : a.n, raw = i === 0 ? 'Normal\nAttack' : isSkip ? 'Skip\nTurn' : disp, html = raw.split('\n').map(esc).join('<br>'), rom = ['', 'I', 'II', 'III'][lvl] || '', click = canUp ? `upg(${si})` : `pick(${i})`, off = !canUp && dis(a), tip = isSkip ? passive : a.d || '';
+        return `<button class="act-btn${game.sel == a && !canUp ? ' on' : ''}${canUp ? ' upg' : ''}${off ? ' off' : ''}" ${off ? '' : `onclick="${click}"`} aria-disabled="${off}" data-tip="${esc(tip)}">${capL}<span class=btn-mid>${lvl ? `<span class=lvl>${rom}</span>` : ''}<span class=abn>${html}</span>${a.c ? `<span class=abmp>${a.c} MP</span>` : ''}</span>${capR}</button>`;
     })
         .join('');
-    const upgBox = u.pts
-        ? `<div class=pc-upg><small>${u.pts} upgrade point${u.pts > 1 ? 's' : ''}</small><div class=pc-btns>${skills
-            .map((s, i) => {
-            const lv = u.sl[i] || 0;
-            return `<button onclick="upg(${i})" ${lv >= 3 ? 'disabled' : ''}>${esc(s[0])} Lv ${lv}→${lv + 1}</button>`;
-        })
-            .join('')}</div></div>`
-        : '';
-    const passive = SHOWHELP
-        ? `<aside class=passive-card><b>${esc(u.hero)}</b><small>Passive</small><p>${esc(HEROES[u.hero].p)}</p>${upgBox}</aside>`
-        : '';
-    return `<div class="panel-inner${SHOWHELP ? ' showhelp' : ''}">${passive}<div class="act-wrap">${btns}<button class="help-btn${SHOWHELP ? ' on' : ''}" onclick="toggleHelp()" aria-label="${SHOWHELP ? 'Hide skill descriptions' : 'Show skill descriptions'}" title="${SHOWHELP ? 'Hide details' : 'Show skill details'}">${SHOWHELP ? '×' : ''}</button></div></div>`;
+    return `<div class="panel-inner"><div class="act-wrap">${btns}<span class="help-btn" aria-hidden="true"></span></div></div>`;
 }
 function render() {
     const scoreEl = document.querySelector('#score');
     if (scoreEl) {
-        scoreEl.innerHTML = topScoreHtml();
-        scoreEl.classList.toggle('many', game.teams.length > 2);
+        const sh = topScoreHtml();
+        if (LAST_SCORE !== sh) {
+            scoreEl.innerHTML = sh;
+            LAST_SCORE = sh;
+        }
+        setCls(scoreEl, 'many', game.teams.length > 2);
     }
     const tu = document.querySelector('#turn');
-    if (tu)
-        tu.textContent = 'Turn ' + String(Math.max(1, game.tick)).padStart(2, '0');
+    if (tu) {
+        const tt = 'Turn ' + String(Math.max(1, game.tick)).padStart(2, '0');
+        if (tu.textContent !== tt)
+            tu.textContent = tt;
+    }
     const sbOv = document.querySelector('#ovScore');
     if (sbOv && !sbOv.hidden) {
         const sb = document.querySelector('#sbBody');
-        if (sb)
-            sb.innerHTML = sbHtml();
+        const sh = sbHtml();
+        if (sb && LAST_SB !== sh) {
+            sb.innerHTML = sh;
+            LAST_SB = sh;
+        }
     }
     updateStage();
-    requestAnimationFrame(() => requestAnimationFrame(() => layoutStage()));
     const w = winner(), hud = document.querySelector('#hud'), gx = game;
     if (w && !game.won) {
         game.won = 1;
@@ -1646,38 +1803,49 @@ function render() {
                 e.innerHTML = '';
         }
     }
-    if (hud) {
-        hud.classList.remove('won');
-        hud.classList.toggle('help', SHOWHELP && !w);
+    if (hud)
+        hud.classList.remove('won', 'help');
+    if (HOVER_BTN && !HOVER_BTN.isConnected) {
+        HOVER_BTN = null;
+        if (!TIP_BTN)
+            hideActTipEl();
     }
     const u = game.cur;
     const pb = document.querySelector('#playerbar');
     if (!u) {
         if (pb)
             pb.innerHTML = '';
+        updateStateBox('');
         setPanel('', 'none');
         return;
     }
-    if (pb)
-        pb.innerHTML = playerBarHtml(u);
+    updateStateBox(w ? '' : stateText(u));
+    if (pb) {
+        const ph = playerBarHtml(u);
+        if (LAST_PB !== ph) {
+            pb.innerHTML = ph;
+            LAST_PB = ph;
+        }
+    }
     if (game.busy) {
         setPanel('<div class="hud-busy"><span class="spin"></span> Resolving…</div>', 'busy');
         return;
     }
-    setPanel(actionPanelHtml(u), 't' +
+    const pk = 't' +
         u.id +
         '-' +
         game.tick +
         '-' +
         (game.sel ? game.sel.n : '') +
         '-' +
-        SHOWHELP +
-        '-' +
         u.mp +
         '-' +
         u.pts +
         '-' +
-        u.sl.join(''));
+        u.sl.join('');
+    const pe = document.querySelector('#panel');
+    if (!pe || pe.dataset.key !== pk)
+        setPanel(actionPanelHtml(u), pk);
 }
 const setup = {
     size: 5,
@@ -2016,10 +2184,142 @@ document.addEventListener('input', (e) => {
     if (t.matches && t.matches('input,textarea'))
         t.classList.toggle('fa', ARABIC_SCRIPT.test(t.value));
 });
+let TIP_TIMER = 0, TIP_HIDE = 0, TIP_BTN = null, TIP_LONG = false, TIP_X = 0, TIP_Y = 0, HOVER_BTN = null, tipEl = null;
+function actTipEl() {
+    if (!tipEl) {
+        tipEl = document.createElement('div');
+        tipEl.id = 'actTip';
+        tipEl.setAttribute('role', 'tooltip');
+        document.body.appendChild(tipEl);
+    }
+    return tipEl;
+}
+function showActTip(btn) {
+    const t = actTipEl(), text = btn.dataset.tip || '';
+    if (!text)
+        return;
+    t.textContent = text;
+    t.style.display = 'block';
+    const r = btn.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - tr.width / 2, innerWidth - tr.width - 8));
+    let top = r.top - tr.height - 8;
+    if (top < 8)
+        top = r.bottom + 8;
+    t.style.left = left + 'px';
+    t.style.top = top + 'px';
+}
+function hideActTipEl() {
+    if (tipEl)
+        tipEl.style.display = 'none';
+}
+function hideActTip() {
+    if (TIP_TIMER) {
+        clearTimeout(TIP_TIMER);
+        TIP_TIMER = 0;
+    }
+    if (TIP_HIDE) {
+        clearTimeout(TIP_HIDE);
+        TIP_HIDE = 0;
+    }
+    TIP_BTN = null;
+    hideActTipEl();
+}
+function initActionTips() {
+    document.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse')
+            return;
+        const el = e.target?.closest?.('.act-btn');
+        if (!el || !el.dataset.tip)
+            return;
+        hideActTip();
+        TIP_BTN = el;
+        TIP_X = e.clientX;
+        TIP_Y = e.clientY;
+        TIP_LONG = false;
+        TIP_TIMER = window.setTimeout(() => {
+            TIP_TIMER = 0;
+            TIP_LONG = true;
+            if (TIP_BTN && TIP_BTN.isConnected)
+                showActTip(TIP_BTN);
+        }, 2000);
+    }, { passive: true });
+    document.addEventListener('pointermove', (e) => {
+        if (!TIP_TIMER)
+            return;
+        if (Math.hypot(e.clientX - TIP_X, e.clientY - TIP_Y) > 12) {
+            clearTimeout(TIP_TIMER);
+            TIP_TIMER = 0;
+        }
+    }, { passive: true });
+    document.addEventListener('pointerup', () => {
+        if (TIP_TIMER) {
+            clearTimeout(TIP_TIMER);
+            TIP_TIMER = 0;
+        }
+        if (TIP_LONG && TIP_BTN) {
+            const b = TIP_BTN;
+            TIP_HIDE = window.setTimeout(() => {
+                if (TIP_BTN === b) {
+                    TIP_BTN = null;
+                    hideActTipEl();
+                }
+                TIP_HIDE = 0;
+            }, 1400);
+            window.setTimeout(() => {
+                TIP_LONG = false;
+            }, 350);
+        }
+        else if (!TIP_LONG)
+            TIP_BTN = null;
+    }, { passive: true });
+    document.addEventListener('pointercancel', () => {
+        if (TIP_TIMER) {
+            clearTimeout(TIP_TIMER);
+            TIP_TIMER = 0;
+        }
+        TIP_BTN = null;
+        TIP_LONG = false;
+        hideActTipEl();
+    }, { passive: true });
+    document.addEventListener('pointerover', (e) => {
+        if (e.pointerType !== 'mouse')
+            return;
+        const el = e.target?.closest?.('.act-btn');
+        if (!el || !el.dataset.tip)
+            return;
+        if (HOVER_BTN === el)
+            return;
+        HOVER_BTN = el;
+        if (!TIP_BTN)
+            showActTip(el);
+    }, { passive: true });
+    document.addEventListener('pointerout', (e) => {
+        if (e.pointerType !== 'mouse')
+            return;
+        const el = e.target?.closest?.('.act-btn');
+        if (!el)
+            return;
+        const to = e.relatedTarget?.closest?.('.act-btn');
+        if (to === el)
+            return;
+        HOVER_BTN = null;
+        if (!TIP_BTN)
+            hideActTipEl();
+    }, { passive: true });
+    document.addEventListener('click', (e) => {
+        if (!TIP_LONG)
+            return;
+        TIP_LONG = false;
+        if (e.target?.closest?.('.act-btn')) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+}
 buildSetup();
 menuUser();
-menuFocus();
 tagFa(document.body);
+initActionTips();
 /* the startup screen goes away once the menu is built and fonts have had a moment to arrive */
 Promise.race([
     document.fonts ? document.fonts.ready : 0,

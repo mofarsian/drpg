@@ -78,53 +78,135 @@
     <noscript><p style="padding: 20px">DRPG needs JavaScript to run.</p></noscript>
     <div id="menu">
       <main class="mm">
-        <div class="mm-art" id="menuArt" data-slot="menu-art" aria-hidden="true"></div>
-        <div class="mm-col">
-          <h1 class="mm-logo"><img src="logo.svg" alt="DRPG" width="400" height="84" /></h1>
-          <nav class="mm-list" aria-label="Main menu">
-            <button class="mm-item" onclick="showSetup()">Start game</button>
-            <button class="mm-item" onclick="quick()">Quick game</button>
-            <button class="mm-item" onclick="mpOpen()">Play online</button>
-            <button class="mm-item" onclick="openGuide()">Guide</button>
-            <button class="mm-item" onclick="openSettings()">Setting</button>
-          </nav>
-          <div class="mm-user" id="mmUser">
-            <button class="mm-chip" id="mmChip" aria-label="Open your profile">
-              <span class="mm-ava" id="mmAva"></span><span class="mm-name" id="mmName">Player</span>
-            </button>
+        <h1 class="mm-logo">
+          <img
+            src="icons/mm-logo.png"
+            alt="DERPEGG — Dice decides the fate of all"
+            width="607"
+            height="119"
+          />
+        </h1>
+        <nav class="mm-grid" aria-label="Main menu">
+          <button class="mm-item" type="button" onclick="showSetup()">
+            <svg class="mm-cap l" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              /></svg
+            ><span class="mm-mid">Start game</span
+            ><svg class="mm-cap r" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+          <button class="mm-item" type="button" onclick="quick()">
+            <svg class="mm-cap l" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              /></svg
+            ><span class="mm-mid">Quick game</span
+            ><svg class="mm-cap r" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+          <button class="mm-item" type="button" onclick="mpOpen()">
+            <svg class="mm-cap l" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              /></svg
+            ><span class="mm-mid">Play online</span
+            ><svg class="mm-cap r" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+          <button class="mm-item" type="button" onclick="openGuide()">
+            <svg class="mm-cap l" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              /></svg
+            ><span class="mm-mid">Guide</span
+            ><svg class="mm-cap r" viewBox="0 0 32 64" aria-hidden="true">
+              <path
+                d="M0 32C17.673 32 32 17.673 32 0H16C16 8.8365 8.8365 16 0 16V32ZM32 64C32 46.327 17.673 32 0 32V48C8.8365 48 16 55.1635 16 64H32Z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+        </nav>
+        <footer class="mm-foot">
+          <div class="mm-brand">
+            <img src="icons/mm-srg.svg" alt="Society’s Raccoon Games" width="205" height="33" />
+          </div>
+          <div class="mm-tools">
             <button
-              class="mm-out"
-              id="mmOut"
-              onclick="menuAccount()"
-              aria-label="Log in"
-              title="Log in"
+              class="mm-tool"
+              type="button"
+              onclick="openSettings()"
+              aria-label="Settings"
+              title="Settings"
             >
-              <svg width="17" height="19" viewBox="0 0 17 19" fill="none" aria-hidden="true">
+              <svg class="mm-tile" viewBox="0 0 48 48" aria-hidden="true">
                 <path
-                  d="M5.12482 0.624817H0.624817V17.8748H5.12482"
-                  stroke="currentColor"
-                  stroke-width="1.24969"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
+                  d="M48 48H24C37.2548 48 48 37.2548 48 24C48 10.7452 37.2548 0 24 0C10.7452 0 0 10.7452 0 24C0 37.2548 10.7452 48 24 48H0V0H48V48Z"
+                  fill="currentColor"
+                /></svg
+              ><svg class="mm-ico" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12.0002 16C14.2094 16 16.0002 14.2091 16.0002 12C16.0002 9.79086 14.2094 8 12.0002 8C9.7911 8 8.00024 9.79086 8.00024 12C8.00024 14.2091 9.7911 16 12.0002 16ZM12.0002 14.5C13.3809 14.5 14.5002 13.3807 14.5002 12C14.5002 10.6193 13.3809 9.5 12.0002 9.5C10.6195 9.5 9.50024 10.6193 9.50024 12C9.50024 13.3807 10.6195 14.5 12.0002 14.5Z"
+                  fill-rule="evenodd"
+                  clip-rule="evenodd"
+                  fill="currentColor"
                 />
                 <path
-                  d="M5.87482 9.24982H15.9998"
-                  stroke="currentColor"
-                  stroke-width="1.24969"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M11.4998 4.74982L15.9998 9.24982L11.4998 13.7498"
-                  stroke="currentColor"
-                  stroke-width="1.24969"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
+                  d="M15.1182 1.86489L15.5203 4.81406C15.8475 4.97464 16.1621 5.1569 16.4623 5.35898L19.2185 4.23223C19.6814 4.043 20.2129 4.2248 20.463 4.65787L22.5901 8.34213C22.8401 8.77521 22.7318 9.3264 22.3365 9.63266L19.9821 11.4566C19.9941 11.6362 20.0002 11.8174 20.0002 12C20.0002 12.1826 19.9941 12.3638 19.9821 12.5434L22.3365 14.3673C22.7318 14.6736 22.8401 15.2248 22.5901 15.6579L20.463 19.3421C20.2129 19.7752 19.6814 19.957 19.2185 19.7678L16.4623 18.641C16.1621 18.8431 15.8475 19.0254 15.5203 19.1859L15.1182 22.1351C15.0506 22.6306 14.6274 23 14.1273 23H9.87313C9.37306 23 8.94987 22.6306 8.8823 22.1351L8.48014 19.1859C8.15296 19.0254 7.83835 18.8431 7.53818 18.641L4.78195 19.7678C4.31907 19.957 3.78756 19.7752 3.53752 19.3421L1.41042 15.6579C1.16038 15.2248 1.26869 14.6736 1.66401 14.3673L4.01841 12.5434C4.00636 12.3638 4.00025 12.1826 4.00025 12C4.00025 11.8174 4.00636 11.6362 4.01841 11.4566L1.66401 9.63266C1.26869 9.3264 1.16038 8.77521 1.41041 8.34213L3.53752 4.65787C3.78755 4.2248 4.31906 4.043 4.78195 4.23223L7.53818 5.35898C7.83835 5.1569 8.15296 4.97464 8.48014 4.81406L8.8823 1.86489C8.94987 1.3694 9.37306 1 9.87313 1H14.1273C14.6274 1 15.0506 1.3694 15.1182 1.86489ZM14.1421 5.80854L14.8595 6.16063C15.1251 6.29098 15.3806 6.43902 15.6246 6.60328L16.2888 7.05042L19.3822 5.78584L21.0728 8.71416L18.432 10.76L18.4854 11.557C18.4952 11.7032 18.5002 11.8509 18.5002 12C18.5002 12.1491 18.4952 12.2968 18.4854 12.443L18.432 13.24L21.0728 15.2858L19.3822 18.2142L16.2888 16.9496L15.6246 17.3967C15.3806 17.561 15.1251 17.709 14.8595 17.8394L14.1421 18.1915L13.6909 21.5H10.3096L9.85841 18.1915L9.14101 17.8394C8.87543 17.709 8.61987 17.561 8.37587 17.3967L7.7117 16.9496L4.61834 18.2142L2.92768 15.2858L5.5685 13.24L5.51505 12.443C5.50524 12.2968 5.50024 12.1491 5.50024 12C5.50024 11.8509 5.50524 11.7032 5.51505 11.557L5.5685 10.76L2.92767 8.71416L4.61834 5.78584L7.7117 7.05042L8.37587 6.60328C8.61986 6.43902 8.87543 6.29098 9.14102 6.16063L9.85841 5.80854L10.3096 2.5H13.6909L14.1421 5.80854Z"
+                  fill-rule="evenodd"
+                  clip-rule="evenodd"
+                  fill="currentColor"
                 />
               </svg>
             </button>
+            <div id="mmUser">
+              <button
+                class="mm-tool"
+                id="mmChip"
+                type="button"
+                aria-label="Open your profile"
+                title="Profile"
+              >
+                <svg class="mm-tile" viewBox="0 0 48 48" aria-hidden="true">
+                  <path
+                    d="M48 48H24C37.2548 48 48 37.2548 48 24C48 10.7452 37.2548 0 24 0C10.7452 0 0 10.7452 0 24C0 37.2548 10.7452 48 24 48H0V0H48V48Z"
+                    fill="currentColor"
+                  /></svg
+                ><svg class="mm-ico" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M16 7C16 9.20914 14.2091 11 12 11C9.79086 11 8 9.20914 8 7C8 4.79086 9.79086 3 12 3C14.2091 3 16 4.79086 16 7ZM14.5 7C14.5 8.38071 13.3807 9.5 12 9.5C10.6193 9.5 9.5 8.38071 9.5 7C9.5 5.61929 10.6193 4.5 12 4.5C13.3807 4.5 14.5 5.61929 14.5 7Z"
+                    fill-rule="evenodd"
+                    clip-rule="evenodd"
+                    fill="currentColor"
+                  />
+                  <path
+                    d="M20 17.1666C20 16.7333 19.8642 16.3074 19.5815 15.979C17.7477 13.8488 15.0313 12.5 12 12.5C8.96866 12.5 6.25235 13.8488 4.41847 15.979C4.13576 16.3074 4 16.7333 4 17.1666V19C4 20.1046 4.89543 21 6 21H18C19.1046 21 20 20.1046 20 19V17.1666ZM18 19.5C18.2761 19.5 18.5 19.2761 18.5 19V17.1666C18.5 17.0384 18.4601 16.9754 18.4448 16.9576C16.8837 15.1443 14.5763 14 12 14C9.4237 14 7.11631 15.1443 5.55524 16.9576C5.53991 16.9754 5.5 17.0384 5.5 17.1666V19C5.5 19.2761 5.72386 19.5 6 19.5H18Z"
+                    fill-rule="evenodd"
+                    clip-rule="evenodd"
+                    fill="currentColor"
+                  />
+                </svg>
+              </button>
+            </div>
           </div>
-        </div>
+        </footer>
       </main>
     </div>
     <div id="profile" hidden></div>
@@ -285,7 +367,30 @@
       <div id="mpgbar" class="card" hidden style="margin-bottom: 8px"></div>
       <div id="arenaWrap"><div id="arena"></div></div>
       <section id="hud">
-        <div id="playerbar"></div>
+        <div id="pbCol">
+          <div id="playerbar"></div>
+          <div id="stateBox" class="state-box" hidden>
+            <svg
+              class="state-cap l"
+              viewBox="0 0 16 32"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path class="sf" d="M16 0 H11 C11 7 7 12 0 16 C7 20 11 25 11 32 H16 Z" />
+              <path class="ss" d="M16 1 H11 C11 8 7 13 1 16 C7 19 11 24 11 31 H16" />
+            </svg>
+            <span class="state-text" id="stateText"></span>
+            <svg
+              class="state-cap r"
+              viewBox="0 0 16 32"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path class="sf" d="M16 0 H11 C11 7 7 12 0 16 C7 20 11 25 11 32 H16 Z" />
+              <path class="ss" d="M16 1 H11 C11 8 7 13 1 16 C7 19 11 24 11 31 H16" />
+            </svg>
+          </div>
+        </div>
         <div id="panel"></div>
       </section>
       <div

@@ -1,6 +1,6 @@
 "use strict";
 /* DRPG service worker. build.py rewrites the next line in app/sw.js on every build, which is how browsers notice a new version. */
-const V = '8c6de2052a';
+const V = 'd8711b54a4';
 /* `self` is typed for any worker; this file only ever runs as a service worker */
 const sw = self;
 const CACHE = 'drpg-' + V;
@@ -27,6 +27,8 @@ const CORE = [
     'icons/nav-log.svg',
     'icons/versus.svg',
     'icons/btn-default.svg',
+    'icons/mm-logo.png',
+    'icons/mm-srg.svg',
     'icons/btn-hover.svg',
     'icons/btn-active.svg',
     'icons/btn-deactive.svg',
@@ -77,9 +79,7 @@ const CORE = [
     'bg/sea-water.png',
     'bg/cloud1.png',
     'bg/cloud2.png',
-    'bg/cloud3.png',
     'bg/cloud4.png',
-    'bg/cloud5.png',
     'bg/cloud6.png',
     'bg/cloud7.png',
     'heroes/knight.png',
@@ -88,6 +88,10 @@ const CORE = [
     'heroes/priest.png',
     'heroes/monk.png',
     'heroes/gambler.png',
+    'heroes/rogue.png',
+    'heroes/berserker.png',
+    'heroes/archer.png',
+    'heroes/drunk.png',
 ];
 const OPTIONAL = ['Redaction35-Regular.woff2', 'Redaction35-Regular.otf']; // your font files, if they sit next to index.html
 sw.addEventListener('install', (e) => {
